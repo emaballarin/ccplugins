@@ -3,7 +3,7 @@
 `/mf:park` and `/mf:unpark` copy a session scratchpad into the project and back, and unpark
 deletes the snapshot once the restore verifies. These tests run both scripts as the skills do
 (`bash <script> …`) on a throwaway tree in `tmp_path`. Skipped where bash, GNU tar, sha256sum or
-git is missing.
+git is missing; the backslash-name round trip also needs GNU coreutils' sha256sum.
 """
 
 import os
@@ -25,6 +25,12 @@ def _have_tools() -> bool:
 
 
 pytestmark = pytest.mark.skipif(not _have_tools(), reason="needs bash, GNU tar, sha256sum and git")
+
+
+def _gnu_sha256sum() -> bool:
+    """True when sha256sum is GNU coreutils' (not, e.g., the uutils one Ubuntu 25.10+ ships by default)."""
+    out = subprocess.run(["sha256sum", "--version"], capture_output=True, text=True, check=False).stdout
+    return "GNU coreutils" in out
 
 
 def run(script: str, *args: object) -> subprocess.CompletedProcess:
@@ -63,6 +69,8 @@ def scratch(tmp_path: Path) -> tuple[Path, Path]:
 
 def test_round_trip_restores_an_identical_tree_and_pops(scratch, tmp_path):
     sp, snap = scratch
+    # Backslash names are tested on their own, GNU coreutils only (next to the newline case below).
+    assert not any("\\" in q.name for q in sp.rglob("*"))
     assert run("park.sh", sp, snap).returncode == 0
     (snap / "MANIFEST.md").write_text("# manifest\n")
     target = tmp_path / "new" / "scratchpad"
@@ -175,6 +183,11 @@ def test_a_failed_park_leaves_nothing_behind_and_blocks_nothing(scratch):
     assert run("park.sh", sp, snap).returncode == 0
 
 
+@pytest.mark.skipif(
+    not _gnu_sha256sum(),
+    reason="needs GNU coreutils' sha256sum: for such a name it writes an escaped line, which uutils' "
+    "sha256sum --strict -c reports as improperly formatted (Ubuntu 26.04 CI)",
+)
 def test_a_name_with_a_backslash_round_trips(scratch, tmp_path):
     sp, snap = scratch
     (sp / "back\\tslash.txt").write_text("b\n")

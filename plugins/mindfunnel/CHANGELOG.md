@@ -3,6 +3,25 @@
 All notable changes to the `mf` (mindfunnel) plugin are documented here.
 This project adheres to [Semantic Versioning](https://semver.org/).
 
+## 0.9.2 — 2026-12-02
+
+`/mf:park` with a backslash in a file name is tested only where `sha256sum` is GNU
+coreutils'. No skill or script logic changed.
+
+Known limitation: for such a name, `park.sh` and `unpark.sh` write and check an
+escaped `SHA256SUMS` line. The uutils `sha256sum`, which Ubuntu 25.10 and later
+ship by default (and so CI's `ubuntu-latest`, now 26.04), reports that line as
+improperly formatted, so a park whose scratchpad holds such a file stops with
+exit 1. Nothing is lost or overwritten. Other names are unaffected.
+
+Tests:
+
+- **The backslash round trip runs with GNU coreutils only.** On another
+  `sha256sum` it is skipped, with the reason stated. That makes CI green again on
+  Ubuntu 26.04, where that test has failed since 20 November.
+- **The general round trip asserts that its tree has no backslash names,** so it
+  never comes to depend on GNU's escaping.
+
 ## 0.9.1 — 2026-12-02
 
 Housekeeping — coordinated marketplace version alignment across every plugin, in

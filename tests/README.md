@@ -67,9 +67,11 @@ Runs `plugins/mindfunnel/scripts/park.sh` and `unpark.sh` as `/mf:park` and
 `/mf:unpark` do, on throwaway trees in `tmp_path`. The contract is that no path
 loses, overwrites or deletes an entry the person did not give up:
 
-- **round trips**: an identical tree (a space, a leading dash, a backslash,
-  symlinks, a symlink-only scratchpad), popped after; identical entries already
-  at the target pass, unrelated ones stay, a leftover temporary is replaced;
+- **round trips**: an identical tree (a space, a leading dash, symlinks, a
+  symlink-only scratchpad), and a backslash name on its own, with GNU coreutils'
+  `sha256sum` only (uutils' cannot check the escaped line back), popped after;
+  identical entries already at the target pass, unrelated ones stay, a leftover
+  temporary is replaced;
 - **park**: a drop list matches exact paths and `/`-ended prefixes only, a line
   matching nothing is exit 6, an empty or absent one keeps everything (the
   `NR==FNR` regression); a failed park leaves nothing; a newline in a name, an
