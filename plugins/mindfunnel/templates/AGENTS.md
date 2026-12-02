@@ -366,7 +366,9 @@ _state_ belongs in the agent's memory (§Memory system), never in these.
       15 minutes** — run it locally.
     - **Long jobs, and anything that benefits from significant compute** —
       remote box. Write the job, print the command, let the maintainer
-      launch it — unless a standing hand-off covers the box (below).
+      launch it — unless a standing hand-off covers the box (below). When
+      every box is busy, the job waits for one, queued where it will run;
+      the local machine is never the fallback, however long the wait.
     - **Everything else, and anything touching shared or remote
       infrastructure** — print the exact command for local or remote
       execution, and ask. The answer is often "just run it locally"; that

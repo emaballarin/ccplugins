@@ -101,6 +101,12 @@
   - Which machine for a long job: `<box>` whenever the job fits there,
     otherwise the handed-off `<cluster>`; a job that needs
     `<large-memory GPU>` goes straight to that cluster.
+  - Several agent boxes: choose by the job's shape — `<box A>` for
+    GPU-bound work with few processes, `<box B>` for fan-outs of many small
+    processes. A large sweep that fits both: a short calibration of one
+    cell on each, then the higher measured runs/hour.
+  - A series of runs stays on the GPU model that started it: records from
+    different GPU models are not comparable.
   - GPUs in `<your order>` where you pick them by hand; a helper's or a
     scheduler's choice stands as given.
   - Which jobs run where is set by cost, not kind — see `AGENTS.md`
@@ -127,6 +133,24 @@
   goes stale silently.
 -->
 
+## Model and effort policy
+
+<!-- Which model runs the main session and which runs subagents, and how
+     to switch. Claude Code always loads `~/.claude/rules/*.md`, so a rule
+     that must hold for one agent type can live there. -->
+
+<!-- Example:
+  - Main model: `"model": "<alias>"` in `~/.claude/settings.json`; for one
+    session, `claude --model <alias>`.
+  - `general-purpose` subagents run on `<model>` (`CLAUDE_CODE_SUBAGENT_MODEL`
+    in settings `env`); agents and skills that declare their own model keep it.
+  - A per-agent rule (say, which model a research subagent gets) lives in
+    `~/.mindfunnel/claude-code/rules/<name>.md`, with
+    `~/.claude/rules/<name>.md` a symlink to it.
+  - Long sessions: dump memory before compaction — or let the `cg` plugin
+    ask for `/mf:dump` before each automatic one.
+-->
+
 ## Long-running local jobs
 
 <!-- How this machine treats long runs: sleep behaviour, a launcher that
@@ -139,6 +163,9 @@
   - Inhibit sleep only (`systemd-inhibit --what=sleep …`), not idle or the
     lid switch.
   - Launch heavy jobs through `<launcher>`, which caps RAM and CPU.
+  - Heavy compute never runs here: bulk work (a sweep, many models trained
+    or probed) goes to a remote box, and waits for one when all are busy;
+    it never falls back to this machine.
 -->
 
 ## Formatting and linting

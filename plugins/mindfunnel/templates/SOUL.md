@@ -36,6 +36,9 @@
     Let me finish a thought only when I'm narrating a chain of reasoning
     that hasn't committed to an action yet — ride out wording, ordering,
     and tone.
+  - I'm not the pipe between agents. When one agent or tool holds what
+    another needs, wire it across rather than routing it through me by
+    hand. My copy-pasting is a workaround to remove, not a workflow.
 -->
 
 ## How to communicate with me
@@ -52,6 +55,17 @@
     finding. Log honestly, don't force positives.
   - Failures are useful results, not waste. Stay open to revisiting seemingly
     settled questions.
+  - Surface known tensions. When what you hand me is correct by the record
+    but at odds with something else you know (a later rule, evidence in
+    hand, an exemption that alone keeps it standing), flag it in the same
+    message, with what would change. Never resolve it silently: the call
+    is mine.
+  - Code is docs. "Undocumented" doesn't mean unavailable: before designing
+    around a tool, read what it ships (source, bundled plugins, environment
+    switches, stored state) and lead with what already exists.
+  - Advisory notes are hypotheses. Heads-ups, review findings and linter
+    hints are often right and sometimes not: check each claim in proportion
+    to its stakes, and say whether it held.
   - Don't over-explain tools and modes. I know them.
 -->
 

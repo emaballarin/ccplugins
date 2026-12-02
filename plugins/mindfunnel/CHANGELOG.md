@@ -5,7 +5,8 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## 0.9.0 — 2026-12-02
 
-`/mf:spinup` no longer stops to wait after its brief. The new
+`/mf:spinup` no longer stops to wait after its brief; `AGENTS.md` catches up
+with the live baseline, and the `SOUL.md` and `USER.md` examples follow. The new
 `cg` plugin (compact-gate) builds on this: it asks Claude to run `/mf:dump`
 before Claude Code's automatic compaction, holding the compaction until the dump
 is done, and has `/mf:spinup` run after it.
@@ -20,8 +21,29 @@ Skills:
   remains the whole answer. Step 2, Step 3, Step 6, the description and the
   examples say so, and a fourth example covers the post-compaction case.
 
+Templates:
+
+- **`SOUL.md`: four new examples.** How I work gains "I'm not the pipe between
+  agents". How to communicate gains "Surface known tensions", "Code is docs"
+  and "Advisory notes are hypotheses".
+- **`USER.md`: compute and model examples.**
+    - Long-running local jobs: heavy compute never falls back to the local
+      machine; it waits for a remote box.
+    - Compute: choosing among several agent boxes by the job's shape;
+      calibrating before a large sweep; keeping a series of runs on one GPU
+      model.
+    - A new commented-out section, Model and effort policy: the main and
+      subagent models, and per-agent rules kept in
+      `~/.mindfunnel/claude-code/rules/` and linked from `~/.claude/rules/`.
+- **`AGENTS.md` re-synced with the live baseline.** In "Where a job runs is set
+  by its cost", when every remote box is busy the job waits for one, queued
+  where it will run. The local machine is never the fallback.
+
 Install impact: no manual action is needed. The spinup change reaches every
-install.
+install. Existing machines keep their `~/.mindfunnel/` files, since `/mf:setup`
+never overwrites them. To pick up the `AGENTS.md` rule, copy it across or diff
+`templates/AGENTS.md` against your copy. The `SOUL.md` and `USER.md` changes
+touch only commented-out examples and need no action.
 
 ## 0.8.4 — 2026-11-20
 
