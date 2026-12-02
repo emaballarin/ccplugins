@@ -16,7 +16,7 @@ From any Claude Code session:
 /plugin install ccsci@ccplugins
 ```
 
-After installation, nine skills are available under the `ccsci` namespace and two subagents
+After installation, seven skills are available under the `ccsci` namespace and two subagents
 (`computational-scientist`, `deep-researcher`) become delegatable.
 
 ## Setup
