@@ -3,10 +3,12 @@
 ## What this project is
 
 `ccplugins`: a personal Claude Code plugin marketplace, developed in the
-open. Eight plugins: `mf` (mindfunnel), `ccsci` (ccscience), `ar`
+open. Nine plugins: `mf` (mindfunnel), `ccsci` (ccscience), `ar`
 (autoresearch), `tml` (tuneml), `ws` (whetstone), `ccbar` (ccbar), `dm42`
-(dm42dev), `hup` (cchupipe). `ccbar` and `hup` are the function-hook
-plugins: TypeScript hooks, no skills. `dm42` is the one that compiles
+(dm42dev), `hup` (cchupipe), `cg` (compactgate). `ccbar` and `hup` are the
+function-hook plugins: TypeScript hooks, no skills. `cg` is the command-hook
+plugin: one Python script behind `hooks/hooks.json`, no skills, built on
+`mf`'s `/mf:dump` and `/mf:spinup`. `dm42` is the one that compiles
 native code: `/dm42:setup` builds a C++ emulator into the user's cache
 directory, outside the repository.
 
@@ -23,6 +25,9 @@ plugins/ccbar/ plugins/cchupipe/  # function hooks instead of skills:
 ├── hooks/hooks.json + *.ts(x)    #   the hooks module and its helpers
 ├── types/index.d.ts              #   its type contract: $.state (ccbar), its tool (hup)
 └── tests/*.test.ts(x)            #   run by `claude plugin test`, not CI
+plugins/compactgate/              # a command hook instead of skills (cg):
+├── hooks/hooks.json              #   seven events, one sh command, onFailure "continue"
+└── scripts/compact-gate.py       #   tested by tests/test_compact_gate.py (in CI)
 tests/                            # Tier-1 static + Tier-2 behavioural validation
 docs/roadmap.md                   # deferred and parked ideas
 ```
@@ -89,6 +94,22 @@ docs/roadmap.md                   # deferred and parked ideas
   change hup recognises shows as `formatMisses` in its own store and one
   toast; one it cannot (fields that keep their shape but change meaning)
   shows as heads-ups that stop arriving while `yskWrites` keeps climbing.
+- `cg`'s compact-gate (`plugins/compactgate/scripts/compact-gate.py`) reads Claude Code's
+  undocumented transcript format and compaction thresholds, as of `VALIDATED_VERSION` in the
+  script (2.1.334). `test_compact_gate.py` checks the hook against those assumptions, not against
+  Claude Code: after a Claude Code update, re-derive the thresholds and run one headless
+  end-to-end session before bumping `VALIDATED_VERSION`. Headless runs are exempt by
+  default, so opt them in, and shrink the window until compaction happens, with a task
+  that reads a few large files one at a time:
+
+    ```
+    COMPACT_GATE_ENTRYPOINTS=cli,sdk-cli COMPACT_GATE_WINDOW=150000 claude -p --autocompact 150k \
+      --plugin-dir plugins/mindfunnel --plugin-dir plugins/compactgate "<task>"
+    ```
+
+    The gate's log (`~/.claude/compact-gate/log`, or `$COMPACT_GATE_HOME/log` when set) must
+    show `allow-dumped` and `spinup-invoked`. Also run `claude plugin validate plugins/compactgate`.
+
 - Nothing checks the root README's prose, layout tree or license paragraph:
   grep it on every plugin or skill change.
 - `test_referenced_paths.py` checks that a referenced file exists, not that

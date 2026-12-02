@@ -91,6 +91,52 @@ loses, overwrites or deletes an entry the person did not give up:
 
 Skips without bash, GNU tar, sha256sum or git.
 
+## Behavioural — `cg`'s compact-gate (`test_compact_gate.py`)
+
+Runs `plugins/compactgate/scripts/compact-gate.py` as Claude Code runs a hook. Each
+case is a subprocess fed one event's JSON, against a throwaway HOME whose
+transcript carries the token usage the case needs. The default fixture is a 400K
+window: compaction at 367K, and the dump request at 317K. Covered:
+
+- **nudging**: silent below the request point; the request repeats while
+  ignored, and a turn end is blocked once;
+- **holding**: an automatic compaction is held until a dump has finished. A
+  running dump keeps it held, and a finished dump covers only so far. The
+  precompute below the request point is held silently;
+- **dump tracking**: a dump starts with a `Skill` call or a typed `/mf:dump`. It
+  finishes with its marker line, at the end of its turn, or after 40 calls;
+- **forcing**: at the forced point, which `COMPACT_GATE_FORCE_AT` can move; on an
+  unknown size; after requests failed during a hold. Tool results since the last
+  reply count, but images and duplicated results do not count as bytes;
+- **the user reminder**: only after an ignored request while held, then every
+  25K tokens, and never claiming a hold that is not there;
+- **spinup**: after a covered compaction (automatic, or `/mf:dump` then
+  `/compact`), other tool calls are refused until `/mf:spinup` runs, at most
+  twice. Nothing happens after an undumped or stale-dump `/compact`;
+- **sessions**: `clear` starts over; `resume` counts as activity and keeps a fresh dump and a pending
+  spinup, since the conversation is the same;
+- **exemptions**: subagents, teammates, headless and non-interactive
+  entrypoints, auto-compaction off, and a standalone copy registered in
+  `settings.json` that still exists;
+- **idle compaction**: an automatic compaction after ten minutes without hook
+  activity is held silently and starts no dump cycle, unless a dump covers it;
+- **robustness**: a malformed `COMPACT_GATE_WINDOW` counts as unset, and
+  `COMPACT_GATE_DUMP_BUFFER=0` is kept. A session's lock file is refreshed on
+  use, so pruning never removes a live one. A held automatic compaction clears a
+  stale `/compact` label, and a dated model name (`claude-opus-4-20250514`)
+  keeps its 200K limit;
+- **packaging**: `hooks/hooks.json` registers the seven events with one command.
+  Each entry has `onFailure: "continue"`: where Claude Code falls back to
+  PowerShell, a failing shell-form PreToolUse hook would otherwise block every
+  tool call. That exact command, run through `sh`, holds an automatic
+  compaction, allows a manual one, and exits 0 when the script is missing.
+
+The `hooks.json` case skips without a 3.10+ `python3` on `PATH`. The rest need
+only the interpreter running the suite, on Linux: the gate uses `fcntl`, and two
+exemption cases need `/proc`. The suite itself needs 3.11+. To check the hook's
+3.10 floor, point `COMPACT_GATE_TEST_PYTHON` at a 3.10 interpreter. That runs
+only the hook under it.
+
 ## When a check fails
 
 The message names the offending file and value. Three cases need a test edit

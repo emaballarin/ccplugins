@@ -3,6 +3,26 @@
 All notable changes to the `mf` (mindfunnel) plugin are documented here.
 This project adheres to [Semantic Versioning](https://semver.org/).
 
+## 0.9.0 — 2026-12-02
+
+`/mf:spinup` no longer stops to wait after its brief. The new
+`cg` plugin (compact-gate) builds on this: it asks Claude to run `/mf:dump`
+before Claude Code's automatic compaction, holding the compaction until the dump
+is done, and has `/mf:spinup` run after it.
+
+Skills:
+
+- **`/mf:spinup` hands back to the work.** There is no forced "stop and wait for
+  direction" any more, not even when memory is empty. Spinup still starts
+  nothing new: the memory's next action is reported, not begun. But a task
+  already in progress, after a compaction for instance, carries on after the
+  brief, and so does one the request named. With nothing pending, the brief
+  remains the whole answer. Step 2, Step 3, Step 6, the description and the
+  examples say so, and a fourth example covers the post-compaction case.
+
+Install impact: no manual action is needed. The spinup change reaches every
+install.
+
 ## 0.8.4 — 2026-11-20
 
 `AGENTS.md` catches up with the live baseline; also part of the coordinated

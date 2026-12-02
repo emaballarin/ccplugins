@@ -24,6 +24,7 @@ Then install individual plugins with `/plugin install <name>@ccplugins`.
 | `ccbar` | **ccbar** — a quiet status band above the prompt, drawn natively by function hooks: model and effort, repository (optionally linked) and diff counter, a context bar in the `/context` colours, new session tokens (or all metered ones, when set) counted once per response, and the session and weekly rate limits with reset countdowns. No skills; four hooks.                                                                         | [plugins/ccbar](plugins/ccbar/README.md)               |
 | `dm42`  | **dm42** — write, review and debug HP-42S-family RPN programs, the SwissMicros DM42n first. `/dm42:rpn` is the workflow and the verified reference, with a round-trip check for the lines the text parser drops; `/dm42:setup` builds `dm42sim`, SwissMicros' own Free42 core compiled as for the device and driven headless by action scripts that return JSON.                                                                           | [plugins/dm42dev](plugins/dm42dev/README.md)           |
 | `hup`   | **cchupipe** — the built-in "You should know" heads-ups, piped to Claude mid-turn as fallible notes it checks, with a lookup tool. By default each then leaves your screen and Claude tells you about it, leaving out only its own simply fixed slips or passing mishaps, never your work or choices, a choice of its own that changes what you get, or a decision of yours. Function hooks only.                                          | [plugins/cchupipe](plugins/cchupipe/README.md)         |
+| `cg`    | **compactgate** — compact-gate, one command hook that gives long sessions mf's rhythm around Claude Code's automatic compaction: `/mf:dump` before it, holding the compaction until the dump is done, and `/mf:spinup` after it. Installing it is the opt-in; it needs `mf`, and runs on Linux and macOS.                                                                                                                                  | [plugins/compactgate](plugins/compactgate/README.md)   |
 
 ## Install a plugin
 
@@ -36,6 +37,7 @@ Then install individual plugins with `/plugin install <name>@ccplugins`.
 /plugin install ccbar@ccplugins
 /plugin install dm42@ccplugins
 /plugin install hup@ccplugins
+/plugin install cg@ccplugins
 ```
 
 ## Layout
@@ -99,12 +101,17 @@ ccplugins/
     │   ├── references/{rpn-semantics,dm42n,dm42sim}.md
     │   └── scripts/{build.sh,dm42sim.sh,roundtrip.py,smoke.py,smoke.42}
     │       └── sim/{dm42sim.cc,io.cc,io.h,core_display.patch}
-    └── cchupipe/                            # plugin name: hup
+    ├── cchupipe/                            # plugin name: hup
+    │   ├── .claude-plugin/plugin.json
+    │   ├── README.md  CHANGELOG.md  tsconfig.json  # MIT (repository LICENSE)
+    │   ├── hooks/{hooks.json,register.ts,core.ts}
+    │   ├── types/index.d.ts
+    │   └── tests/core.test.ts
+    └── compactgate/                         # plugin name: cg
         ├── .claude-plugin/plugin.json
-        ├── README.md  CHANGELOG.md  tsconfig.json  # MIT (repository LICENSE)
-        ├── hooks/{hooks.json,register.ts,core.ts}
-        ├── types/index.d.ts
-        └── tests/core.test.ts
+        ├── README.md  CHANGELOG.md          # MIT (repository LICENSE)
+        ├── hooks/hooks.json                 # command hooks, seven events
+        └── scripts/compact-gate.py
 ```
 
 New plugins go under `plugins/<name>/` and get an entry in `.claude-plugin/marketplace.json`.
@@ -119,7 +126,8 @@ integrity, README ↔ disk skill-table sync, referenced bundled-path existence, 
 declares a quality exposure, and both ladders match the reference), and the
 structural Markdown validity of `mf`'s shipped templates. Beside these
 static checks, a behavioural tier runs the pure `ccsci` kernel helpers and `mf`'s
-park/unpark scripts (the latter skip without bash, GNU tar, sha256sum and git). It
+park/unpark scripts (the latter skip without bash, GNU tar, sha256sum and git) and
+`cg`'s compact-gate hook (on Linux: two of its cases read `/proc`). It
 needs nothing beyond `pytest` + `PyYAML`.
 
 ```
@@ -145,7 +153,7 @@ tsc -p plugins/ccbar
 
 ## License
 
-The marketplace and the `mf`, `ccbar` and `hup` plugins are MIT — see [LICENSE](LICENSE). The `ccsci`
+The marketplace and the `mf`, `ccbar`, `hup` and `cg` plugins are MIT — see [LICENSE](LICENSE). The `ccsci`
 plugin is **Apache-2.0** with its own [plugins/ccscience/LICENSE](plugins/ccscience/LICENSE). The
 `ar` plugin is **MIT** with its own [LICENSE](plugins/autoresearch/LICENSE) and a
 [NOTICE](plugins/autoresearch/NOTICE) crediting the three MIT upstreams whose

@@ -155,7 +155,7 @@ ordered field plus the opinion escape carries the same signal with less ceremony
 ## Workstream 3 — completion-status protocol (scoped)
 
 A terminal status line on **action/loop** skills only (`ar:*`, any future debugging
-skill). Read-only skills (`mf:spinup`) are exempt — they already end by stopping.
+skill). Orientation skills (`mf:spinup`) are exempt — they end with a brief, then hand back to the work.
 
 ```
 DONE                — finished, with evidence (tests pass / output shown)
