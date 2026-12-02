@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.4 — 2026-12-02
+
+Housekeeping — coordinated marketplace version alignment alongside the `mf`
+0.9.0 release (`/mf:spinup` hands back to the work; templates re-synced) and the
+new `cg` plugin (compact-gate: `/mf:dump` before an automatic compaction,
+`/mf:spinup` after). Nothing in this plugin was edited. No skill logic changed.
+
 ## 0.2.3 — 2026-11-20
 
 Housekeeping — coordinated marketplace version alignment alongside the new `hup` plugin (the built-in "You should know" heads-ups, piped to Claude), the `mf` 0.8.4 release (`AGENTS.md` re-synced) and the `ccsci` 0.10.3 release (four skill descriptions that route). Nothing in this plugin was edited. No skill logic changed.

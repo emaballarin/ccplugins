@@ -3,6 +3,13 @@
 All notable changes to the `ar` (autoresearch) plugin are documented here.
 This project adheres to [Semantic Versioning](https://semver.org/).
 
+## 0.4.13 — 2026-12-02
+
+Housekeeping — coordinated marketplace version alignment alongside the `mf`
+0.9.0 release (`/mf:spinup` hands back to the work; templates re-synced) and the
+new `cg` plugin (compact-gate: `/mf:dump` before an automatic compaction,
+`/mf:spinup` after). Nothing in this plugin was edited. No skill logic changed.
+
 ## 0.4.12 — 2026-11-20
 
 Housekeeping — coordinated marketplace version alignment alongside the new

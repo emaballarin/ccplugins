@@ -1,6 +1,6 @@
 {
     "name": "cg",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "description": "compactgate — compact-gate, a command hook that gives a long session's compactions the mf rhythm: it asks Claude to run /mf:dump before an automatic compaction, holds the compaction until the dump has finished (forcing it at 940K tokens), and has /mf:spinup run after it, or after a /compact a fresh dump covers. Installing it is the opt-in. Needs the mf plugin, Linux or macOS, and python3 3.10+; no skills.",
     "author": {
         "name": "Emanuele Ballarin"

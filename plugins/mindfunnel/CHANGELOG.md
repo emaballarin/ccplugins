@@ -3,6 +3,12 @@
 All notable changes to the `mf` (mindfunnel) plugin are documented here.
 This project adheres to [Semantic Versioning](https://semver.org/).
 
+## 0.9.1 — 2026-12-02
+
+Housekeeping — coordinated marketplace version alignment across every plugin, in
+the same push as 0.9.0 and the new `cg` plugin. Nothing in this plugin changed
+since 0.9.0. No skill logic changed.
+
 ## 0.9.0 — 2026-12-02
 
 `/mf:spinup` no longer stops to wait after its brief; `AGENTS.md` catches up

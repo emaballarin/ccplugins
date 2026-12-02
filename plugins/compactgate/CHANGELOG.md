@@ -3,6 +3,12 @@
 All notable changes to the `cg` (compactgate) plugin are documented here.
 This project adheres to [Semantic Versioning](https://semver.org/).
 
+## 0.1.1 — 2026-12-02
+
+Housekeeping — coordinated marketplace version alignment across every plugin, in
+the same push as 0.1.0 and the `mf` 0.9.0 release. Nothing in this plugin
+changed since 0.1.0. No hook logic changed.
+
 ## 0.1.0 — 2026-12-02
 
 First release: compact-gate, one command hook (`hooks/hooks.json` →

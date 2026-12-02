@@ -3,6 +3,13 @@
 All notable changes to the `ccbar` plugin are documented here.
 This project adheres to [Semantic Versioning](https://semver.org/).
 
+## 0.3.3 — 2026-12-02
+
+Housekeeping — coordinated marketplace version alignment alongside the `mf`
+0.9.0 release (`/mf:spinup` hands back to the work; templates re-synced) and the
+new `cg` plugin (compact-gate: `/mf:dump` before an automatic compaction,
+`/mf:spinup` after). Nothing in this plugin was edited. No hook logic changed.
+
 ## 0.3.2 — 2026-11-20
 
 README: the validator's rule on `$` as Claude Code 2.1.328 applies it — `$`
