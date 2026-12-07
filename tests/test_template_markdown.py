@@ -1,6 +1,6 @@
 """The shipped mf templates are structurally valid Markdown.
 
-`/mf:setup` seeds a new machine's `~/.mindfunnel/` from these files and
+`/mf:mfsetup` seeds a new machine's `~/.mindfunnel/` from these files and
 `/mf:prime` stamps `project-AGENTS.md`; most of `SOUL.md`, `USER.md` and
 `PROJECT.md` sits inside `<!-- … -->` example blocks. An unclosed comment swallows everything after it, a
 nested one closes early and leaks its tail as visible text, and an unclosed code

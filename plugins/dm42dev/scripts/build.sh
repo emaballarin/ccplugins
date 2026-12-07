@@ -28,7 +28,7 @@ ready() { stamp_is .ready "$READY"; }
 
 case ${1:-} in
 --path)
-    ready || { echo "dm42sim is not built for this plugin version; run /dm42:setup" >&2; exit 1; }
+    ready || { echo "dm42sim is not built for this plugin version; run /dm42:dmsetup" >&2; exit 1; }
     echo "$PREFIX/bin/dm42sim"
     exit 0
     ;;

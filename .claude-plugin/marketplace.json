@@ -10,7 +10,7 @@
         {
             "name": "mf",
             "source": "./plugins/mindfunnel",
-            "description": "mindfunnel: project-agnostic Claude Code session management. /mf:dump consolidates session state into auto-memory; /mf:spinup reads it back; /mf:park and /mf:unpark carry the session scratchpads across a reboot; /mf:setup and /mf:prime handle first-time and per-project scaffolding; /mf:author is the reference for writing the documents an agent reads — skills, AGENTS.md, CLAUDE.md.",
+            "description": "mindfunnel: project-agnostic Claude Code session management. /mf:dump consolidates session state into auto-memory; /mf:spinup reads it back; /mf:park and /mf:unpark carry the session scratchpads across a reboot; /mf:mfsetup and /mf:prime handle first-time and per-project scaffolding; /mf:author is the reference for writing the documents an agent reads — skills, AGENTS.md, CLAUDE.md.",
             "category": "productivity",
             "keywords": ["memory", "session", "workflow", "mindfunnel", "auto-memory", "skill-authoring"]
         },
@@ -102,7 +102,7 @@
         {
             "name": "dm42",
             "source": "./plugins/dm42dev",
-            "description": "dm42: write, review and debug HP-42S-family RPN programs, the SwissMicros DM42n first (also DM42, Free42, Plus42). /dm42:rpn is the workflow and the verified reference — program-text rules, stack lift, flags, locals, menus, GETKEY vs GETKEY1, PIXEL/AGRAPH, the DM42 virtual variables and graphics modes — with a round-trip check for the lines the text parser drops silently. /dm42:setup builds dm42sim: SwissMicros' own Free42 core compiled as for the device, driven headless by action scripts that return JSON. No hooks, no MCP.",
+            "description": "dm42: write, review and debug HP-42S-family RPN programs, the SwissMicros DM42n first (also DM42, Free42, Plus42). /dm42:rpn is the workflow and the verified reference — program-text rules, stack lift, flags, locals, menus, GETKEY vs GETKEY1, PIXEL/AGRAPH, the DM42 virtual variables and graphics modes — with a round-trip check for the lines the text parser drops silently. /dm42:dmsetup builds dm42sim: SwissMicros' own Free42 core compiled as for the device, driven headless by action scripts that return JSON. No hooks, no MCP.",
             "category": "development",
             "keywords": ["dm42", "dm42n", "swissmicros", "hp-42s", "free42", "rpn", "calculator", "emulator"]
         },

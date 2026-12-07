@@ -21,7 +21,7 @@ Codex-specific per-skill YAML) and add the frontmatter and bundled-resource
 conventions used by this marketplace, plus two further invocation tests
 (side effects, and interaction-mode blast radius).
 
-The other six skills in this plugin — /mf:setup, /mf:prime, /mf:dump,
+The other six skills in this plugin — /mf:mfsetup, /mf:prime, /mf:dump,
 /mf:spinup, /mf:park and /mf:unpark — are original work and derive from no
 external source.
 

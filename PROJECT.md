@@ -9,7 +9,7 @@ open. Nine plugins: `mf` (mindfunnel), `ccsci` (ccscience), `ar`
 function-hook plugins: TypeScript hooks, no skills. `cg` is the command-hook
 plugin: one Python script behind `hooks/hooks.json`, no skills, built on
 `mf`'s `/mf:dump` and `/mf:spinup`. `dm42` is the one that compiles
-native code: `/dm42:setup` builds a C++ emulator into the user's cache
+native code: `/dm42:dmsetup` builds a C++ emulator into the user's cache
 directory, outside the repository.
 
 ## Source layout

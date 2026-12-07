@@ -1,11 +1,11 @@
 ---
-name: setup
+name: dmsetup
 description: Build dm42sim, the headless DM42 emulator — download SwissMicros' Free42 core at a pinned commit, compile it as for the device, and smoke-test it.
 disable-model-invocation: true
 allowed-tools: [Bash, Read]
 ---
 
-# /dm42:setup — build the DM42 emulator
+# /dm42:dmsetup — build the DM42 emulator
 
 Builds `dm42sim` into `$DM42SIM_HOME`, else `$XDG_CACHE_HOME/dm42`, else `~/.cache/dm42`, one directory per pinned core. The first build downloads the core and compiles the Intel decimal library; later runs reuse both and finish quickly.
 

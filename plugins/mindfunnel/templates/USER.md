@@ -24,7 +24,7 @@
 
 <!-- Example:
   This user relies on `mindfunnel` (`/mf:dump`, `/mf:spinup`,
-  `/mf:prime`, `/mf:setup`). Per-project memory lives at
+  `/mf:prime`, `/mf:mfsetup`). Per-project memory lives at
   `~/.claude/projects/<slug>/memory/` where `<slug>` is the repository
   root (the CWD outside git) with every non-alphanumeric character
   replaced by `-`.

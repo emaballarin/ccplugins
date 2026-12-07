@@ -1,6 +1,6 @@
 """The shipped AGENTS.md template is byte-identical to the live baseline.
 
-`/mf:setup` seeds a new machine from `plugins/mindfunnel/templates/AGENTS.md`;
+`/mf:mfsetup` seeds a new machine from `plugins/mindfunnel/templates/AGENTS.md`;
 the maintainer edits the live `~/.mindfunnel/AGENTS.md`, which runs ahead. The
 sync is live → shipped, and only for `AGENTS.md` (`SOUL.md` / `USER.md` are
 personal). Skips where no live file exists, as in CI.

@@ -1,6 +1,6 @@
 # SOUL.md: Who you're working with
 
-> `/mf:setup` copies this template to `~/.mindfunnel/SOUL.md` (non-
+> `/mf:mfsetup` copies this template to `~/.mindfunnel/SOUL.md` (non-
 > destructive — it skips if the file already exists) and symlinks
 > `~/.claude/SOUL.md` and `~/.codex/SOUL.md` to it. Fill in the
 > sections below. `SOUL.md` describes _you_ to the agent — your role,

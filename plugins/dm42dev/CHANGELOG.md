@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.5 — 2026-12-07
+
+**`/dm42:setup` is now `/dm42:dmsetup`.** The frontmatter `name` this plugin and
+`mf` both declared was `setup`; Copilot keys skills by that name and keeps only
+the first, so one of the two was always unreachable there. The skill directory
+and the frontmatter `name` both become `dmsetup`. `scripts/build.sh` and
+`scripts/dm42sim.sh` name the new command when the emulator is not built, as do
+the README, `references/dm42sim.md` and the plugin description.
+
+Install impact: run `/dm42:dmsetup` where you ran `/dm42:setup`, and run it once
+after updating even if `dm42sim` was already built. `build.sh` hashes itself into
+the build stamp, and this release edits it, so the stamp changes and `dm42sim.sh`
+and `roundtrip.py` refuse the 0.2.4 build until the rebuild. Only the compile
+step reruns; the downloaded core is reused.
+
 ## 0.2.4 — 2026-12-02
 
 Housekeeping — coordinated marketplace version alignment alongside the `mf`

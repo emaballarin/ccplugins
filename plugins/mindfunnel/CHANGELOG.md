@@ -3,6 +3,22 @@
 All notable changes to the `mf` (mindfunnel) plugin are documented here.
 This project adheres to [Semantic Versioning](https://semver.org/).
 
+## 0.9.3 — 2026-12-07
+
+**`/mf:setup` is now `/mf:mfsetup`.** GitHub Copilot addresses a skill by its
+frontmatter `name` and keeps only the first of any duplicate, so this plugin's
+`setup` and `dm42`'s collided there: `dm42`'s won, and mindfunnel's bootstrap has
+been unreachable from Copilot ever since `dm42` landed — 32 of 33 skills arrived,
+measured with `copilot skill list`. The skill directory and the frontmatter
+`name` both become `mfsetup`, so every harness keys on the same string whichever
+of the two it reads. Every reference moved with it: README, NOTICE, the two
+templates, `/mf:prime`'s prerequisite message, the plugin description and the
+marketplace entry. CHANGELOG history keeps `/mf:setup`, which is what those
+releases shipped.
+
+Install impact: the command is `/mf:mfsetup`. Nothing on disk changes — an
+existing `~/.mindfunnel/` and its symlinks are untouched by a rename.
+
 ## 0.9.2 — 2026-12-02
 
 `/mf:park` with a backslash in a file name is tested only where `sha256sum` is GNU

@@ -7,7 +7,7 @@ import pytest
 def _norm(cell: str) -> str:
     """Normalise a skills-table first cell to a bare skill name.
 
-    Handles `/mf:setup`, `/ar:start`, and **literature-review** forms.
+    Handles `/mf:mfsetup`, `/ar:start`, and **literature-review** forms.
     """
     s = cell.strip().replace("`", "").replace("*", "").strip()
     if ":" in s:

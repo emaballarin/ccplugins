@@ -15,16 +15,16 @@ script.
 /plugin install dm42@ccplugins
 ```
 
-Then run `/dm42:setup` once to build the emulator.
+Then run `/dm42:dmsetup` once to build the emulator.
 
 ## Skills
 
-| Skill         | When                                                                     | What it does                                                                                                                                                                                                                                                                   |
-| ------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `/dm42:rpn`   | Automatically, whenever a calculator program is written, reviewed or run | Reference first, then the program text in house style, a compile with a round trip that catches lines the parser drops, emulator runs over every input and exit path, an independent check of any picture or number, and a hand-over listing what only the device can confirm. |
-| `/dm42:setup` | Once, and after a plugin update changes the emulator                     | Downloads SwissMicros' Free42 core at a pinned commit, compiles it as for the device with decimal arithmetic, and runs a smoke test of the DM42 graphics modes, virtual variables, precision, refused commands, the stack switches and the clock.                              |
+| Skill           | When                                                                     | What it does                                                                                                                                                                                                                                                                   |
+| --------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `/dm42:rpn`     | Automatically, whenever a calculator program is written, reviewed or run | Reference first, then the program text in house style, a compile with a round trip that catches lines the parser drops, emulator runs over every input and exit path, an independent check of any picture or number, and a hand-over listing what only the device can confirm. |
+| `/dm42:dmsetup` | Once, and after a plugin update changes the emulator                     | Downloads SwissMicros' Free42 core at a pinned commit, compiles it as for the device with decimal arithmetic, and runs a smoke test of the DM42 graphics modes, virtual variables, precision, refused commands, the stack switches and the clock.                              |
 
-`/dm42:rpn` is model-invoked. `/dm42:setup` is **user-only**: it downloads and
+`/dm42:rpn` is model-invoked. `/dm42:dmsetup` is **user-only**: it downloads and
 compiles, so it starts only when you type it.
 
 ## dm42sim

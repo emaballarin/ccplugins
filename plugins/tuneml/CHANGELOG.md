@@ -3,6 +3,12 @@
 All notable changes to the `tml` (tuneml) plugin are documented here.
 This project adheres to [Semantic Versioning](https://semver.org/).
 
+## 0.1.14 — 2026-12-07
+
+Housekeeping — coordinated marketplace version alignment alongside the `setup`
+renames in `mf` (`/mf:mfsetup`) and `dm42` (`/dm42:dmsetup`), which free both
+from Copilot's frontmatter-name collision. Nothing in this plugin was edited.
+
 ## 0.1.13 — 2026-12-02
 
 Housekeeping — coordinated marketplace version alignment alongside the `mf`
