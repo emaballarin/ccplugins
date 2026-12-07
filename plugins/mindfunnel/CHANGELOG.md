@@ -3,6 +3,22 @@
 All notable changes to the `mf` (mindfunnel) plugin are documented here.
 This project adheres to [Semantic Versioning](https://semver.org/).
 
+## 0.9.4 — 2026-12-07
+
+The `USER.md` template is re-synced with the live baseline: two generic patterns
+of edits made since 0.9.0's re-sync, as commented examples only, with
+placeholders rather than any machine's specifics.
+
+- A **Datasets** section — where large public data comes from, and which sets
+  live on one machine only. An agent that guesses either wrong costs a long
+  download, or a run against the wrong copy.
+- The launcher example now covers **any** local job that loads the machine, not
+  only the ones that look heavy.
+
+`AGENTS.md` is unchanged and still byte-identical to the live baseline, `SOUL.md`
+untouched, and no skill logic changed. The `/mf:mfsetup` rename shipped in 0.9.3;
+this release adds nothing to it.
+
 ## 0.9.3 — 2026-12-07
 
 **`/mf:setup` is now `/mf:mfsetup`.** GitHub Copilot addresses a skill by its

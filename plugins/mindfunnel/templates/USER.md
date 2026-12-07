@@ -113,6 +113,19 @@
     §Important constraints.
 -->
 
+## Datasets
+
+<!-- Where large public data comes from on this machine, and which sets live
+     on only one of them. An agent that guesses either wrong costs a long
+     download, or a run against the wrong copy. -->
+
+<!-- Example:
+  - Public datasets come from `<mirror-url>`, never the original hosts.
+  - `<dataset>` comes from `<source>`, on `<machine>` only.
+  - File names, label conventions and what not to do are in
+    `~/.mindfunnel/<datasets-note>.md`.
+-->
+
 ## Other agents — how each reaches this baseline
 
 <!-- Only relevant if you run more than one agent against these files.
@@ -162,7 +175,8 @@
     `flush()` + `os.fsync()`, so an interruption costs one unit.
   - Inhibit sleep only (`systemd-inhibit --what=sleep …`), not idle or the
     lid switch.
-  - Launch heavy jobs through `<launcher>`, which caps RAM and CPU.
+  - Launch any local job that loads the machine through `<launcher>`, which
+    caps RAM and CPU — not only the ones that look heavy.
   - Heavy compute never runs here: bulk work (a sweep, many models trained
     or probed) goes to a remote box, and waits for one when all are busy;
     it never falls back to this machine.
