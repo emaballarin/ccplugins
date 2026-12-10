@@ -115,13 +115,14 @@
 
 ## Datasets
 
-<!-- Where large public data comes from on this machine, and which sets live
-     on only one of them. An agent that guesses either wrong costs a long
-     download, or a run against the wrong copy. -->
+<!-- Where large public data comes from, and where it must not be fetched or
+     kept. An agent that guesses either wrong costs a long download, or a run
+     against the wrong copy. -->
 
 <!-- Example:
   - Public datasets come from `<mirror-url>`, never the original hosts.
-  - `<dataset>` comes from `<source>`, on `<machine>` only.
+  - `<large-dataset>` is on that mirror too, under `<path>`; never download it
+    to this machine.
   - File names, label conventions and what not to do are in
     `~/.mindfunnel/<datasets-note>.md`.
 -->

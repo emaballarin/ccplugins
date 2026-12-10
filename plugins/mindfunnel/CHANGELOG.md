@@ -3,6 +3,19 @@
 All notable changes to the `mf` (mindfunnel) plugin are documented here.
 This project adheres to [Semantic Versioning](https://semver.org/).
 
+## 0.9.5 — 2026-12-10
+
+The `USER.md` template's **Datasets** example follows the live baseline again,
+three days after 0.9.4 introduced it. The pattern changed shape: it is no longer
+"this set lives on one machine only" but "the big one is on the mirror too —
+never download it here", which is the instruction an agent actually needs. The
+section's framing comment moves with it, from _which sets live where_ to _where
+data comes from and where it must not be fetched or kept_.
+
+Commented examples with placeholders only, as ever; `AGENTS.md` is unchanged and
+still byte-identical to the live baseline, `SOUL.md` untouched, and no skill
+logic changed.
+
 ## 0.9.4 — 2026-12-07
 
 The `USER.md` template is re-synced with the live baseline: two generic patterns
