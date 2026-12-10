@@ -96,7 +96,13 @@ docs/roadmap.md                   # deferred and parked ideas
   shows as heads-ups that stop arriving while `yskWrites` keeps climbing.
 - `cg`'s compact-gate (`plugins/compactgate/scripts/compact-gate.py`) reads Claude Code's
   undocumented transcript format and compaction thresholds, as of `VALIDATED_VERSION` in the
-  script (2.1.334). `test_compact_gate.py` checks the hook against those assumptions, not against
+  script (2.1.334), and where Claude Code cuts a summary: the last reply before a compaction, or
+  before its precompute started, is kept (local transcripts, 2.1.307–2.1.341: 28 of 28 full
+  compactions; the precompute half on only 2, so provisional). After an automatic compaction the
+  gate allowed (`last_trigger` `auto`), the log's `SessionStart` line must show `gap_entries` 0;
+  anything else means a summary covered undumped work, through a moved cut or one written
+  without a PreCompact hook. A manual `/compact` may show more, by design.
+  `test_compact_gate.py` checks the hook against those assumptions, not against
   Claude Code: after a Claude Code update, re-derive the thresholds and run one headless
   end-to-end session before bumping `VALIDATED_VERSION`. Headless runs are exempt by
   default, so opt them in, and shrink the window until compaction happens, with a task

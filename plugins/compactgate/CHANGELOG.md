@@ -3,6 +3,51 @@
 All notable changes to the `cg` (compactgate) plugin are documented here.
 This project adheres to [Semantic Versioning](https://semver.org/).
 
+## 0.2.0 — 2026-12-10
+
+The dump now comes right before what the compaction summary covers. Until now a
+finished dump counted for every automatic compaction attempt in the next quarter
+of the window, so work done after the dump could go into the summary without
+ever reaching project memory.
+
+- **The summary's cut decides.** Claude Code keeps the last reply before an
+  automatic compaction, or before its background precompute started, word for
+  word, and summarises the rest. In local transcripts that holds for all 28 full
+  compactions (22 manual, 6 automatic; Claude Code 2.1.307–2.1.341); for a
+  precompute it rests on only 2 records, one automatic, so that half is
+  provisional. The gate lets
+  an attempt through only if nothing between the dump's end and that reply would
+  be summarised: a prompt, a tool result, a reply, a prompt queued mid-turn, or
+  another session's message such as a subagent's report. Otherwise it holds the
+  attempt and asks for a short top-up dump. After one top-up it holds a stale
+  precompute silently (a fresh one still goes through) and leaves it to the
+  compaction itself, which Claude Code retries on every request, so the dump
+  lands right before it. The gate tells that retry apart by its size, near the
+  compaction point, or by its coming one reply after the last hold, so a window
+  smaller than the gate can read is handled too (provisional: in two logged
+  cycles, precompute retries came at least two replies apart). Where there is no
+  room to hold that compaction (200K models, a full 1M window), every stale
+  precompute asks for a top-up instead, with no cap.
+- **The first attempt asks for the dump.** The precompute attempts Claude Code
+  makes below the old request point (from ~80% of the window) are no longer held
+  silently: the first one asks for the dump. The request 50K tokens before the
+  compaction point stays, for when no attempt came first.
+- **The dump ends at its marker.** The dump's end is the reply with its
+  completion marker, found by position in the transcript rather than by time, so
+  a top-up never takes an earlier dump's marker for its own. Without a marker,
+  a typed `/mf:dump` ends at the last reply of its turn. A dump Claude started
+  itself that ends its turn, or runs 40 tool calls, without the marker stops the
+  requests but is never fresh, since task work may follow it in the same turn.
+- **A swap keeps its label.** A summary precomputed right after a dump is still
+  announced as dumped when a later attempt was held before the swap.
+- **After the compaction**, Claude is told that memory covers everything the
+  summary covers, and that the messages kept word for word are newer. The log's
+  `SessionStart` line records how many messages the summary covered past the
+  dump's end (`gap_entries`).
+
+A manual `/compact` is unchanged: spinup follows it when a dump finished within
+the last quarter of the window. Existing installs need no action.
+
 ## 0.1.2 — 2026-12-07
 
 Housekeeping — coordinated marketplace version alignment alongside the `setup`

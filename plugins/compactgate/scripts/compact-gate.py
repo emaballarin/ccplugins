@@ -7,22 +7,26 @@ still exists, this copy steps aside.
 
 One script serves several hook events, dispatched on `hook_event_name`:
 
-- PostToolUse, UserPromptSubmit, Stop. When the main thread's context comes within
-  DUMP_BUFFER tokens of the auto-compaction point and no recent mf:dump covers it,
-  ask Claude to run it and to print MARKER when it has finished (tier 1). If Claude
-  ignores repeated requests while compaction is being held, show the user the manual
-  sequence through systemMessage (tier 2). These events also track the dump:
+- PostToolUse, UserPromptSubmit, Stop. Deliver an outstanding dump request: ask Claude to
+  run mf:dump and to print MARKER right after its last memory write (tier 1). A request comes
+  from a held compaction (below), or, as an early warning, from the context coming within
+  DUMP_BUFFER tokens of the auto-compaction point with no recent dump. If Claude ignores
+  repeated requests while compaction is being held, show the user the manual sequence
+  through systemMessage (tier 2). These events also track the dump:
     - it starts with a Skill call for mf:dump (from the hook input) or a typed /mf:dump;
-    - it finishes with a MARKER line from Claude, the end of that turn (Stop), or
-      DONE_AFTER_CALLS further tool calls.
-  A finished dump covers compaction attempts up to cover_span() tokens past it (a quarter
-  of the window plus 20K, at least 100K: Claude Code's precompute fires at ~80%).
+    - it ends at the reply holding a MARKER line, else at the last reply of its turn (Stop)
+      or after DONE_AFTER_CALLS further tool calls.
 - StopFailure (invalid_request). Note that requests are failing because of a hold.
-- PreCompact with trigger auto, which includes Claude Code's background precompute.
-  Hold it (exit 2) until a covering dump has finished. A precompute call below the nudge
-  point (with a configured window) is held silently: it does not start the dump request.
-  Neither does Claude Code's idle compaction, recognised as an auto PreCompact after
-  IDLE_GAP_S without hook activity; holding it skips it.
+- PreCompact with trigger auto: Claude Code's background precompute of the summary, or the
+  full compaction. Claude Code keeps the last reply before that moment, and everything after
+  it, word for word, and summarises the rest. Allow the compaction only if nothing the summary
+  would cover came after the dump's end (dump_is_fresh); otherwise hold it (exit 2) and ask for
+  a dump, or for a short top-up when an earlier dump of this cycle went stale. After
+  TOPUPS_BEFORE_FULL top-ups, a stale precompute is held silently (a fresh one still goes
+  through), and the full compaction, which Claude Code retries on every request, gets the dump
+  right before it. Claude Code's
+  idle compaction, recognised as an auto PreCompact after IDLE_GAP_S without hook activity,
+  is held silently too; holding it skips it.
   Allow it anyway (tier 3) when:
     - the context reaches FORCE_AT (default 940K), or comes close to the point where
       Claude Code itself stops the turn, whichever is first;
@@ -30,12 +34,15 @@ One script serves several hook events, dispatched on `hook_event_name`:
     - a turn ended on the API error a held compaction causes (StopFailure
       invalid_request, "Prompt is too long" / "Autocompact is thrashing"), with no
       successful tool call or turn since and no dump running.
-  Windows near the model's limit, and 200K-context models, leave no room to hold, so
-  there only tier 1 applies. Manual /compact is never held.
+  Windows near the model's limit, and 200K-context models, leave no room to hold the full
+  compaction: there the gate works on the precompute alone, asking for a top-up at every stale
+  attempt, with no cap. Manual /compact is never held.
 - SessionStart (compact|clear|resume). Start a new cycle after compact or clear; a resumed
   session keeps its state (same conversation). After an automatic compaction, or a
-  manual /compact that a fresh mf:dump covers, have Claude run the real mf:spinup skill, then
-  carry on with the task in progress (or the user's next request).
+  manual /compact that a recent mf:dump covers (within cover_span() tokens), have Claude run
+  the real mf:spinup skill, then carry on with the task in progress (or the user's next
+  request). After a compaction, log what its summary covered past the dump's end
+  (summary_gap), read from the compaction's own record in the transcript.
 - PreToolUse. Until that mf:spinup call happens, refuse other tool calls with a pointer to it,
   at most SPINUP_DENIALS times, so a missing skill can never lock Claude out.
 The user reminder (tier 2) appears once Claude has ignored a request during a hold, then again
@@ -54,7 +61,10 @@ Errors fail open: an exception inside the handlers lets compaction proceed. The 
 tool call, prompt or turn end is reported once through systemMessage; one confined to the other
 events shows only in the log. State and log live in
 $COMPACT_GATE_HOME (default ~/.claude/compact-gate). Model facts are as of Claude Code
-2.1.334.
+2.1.334. The summary's cut (the last reply is kept) was checked on local transcripts: all 28 full
+compactions (22 manual, 6 automatic; Claude Code 2.1.307-2.1.341). For a precompute it rests on
+only 2 records, one automatic, and telling a full compaction's per-request retry from a precompute
+retry on two logged cycles: both provisional.
 """
 
 import sys
@@ -111,14 +121,14 @@ DUMP_BUFFER = env_int("COMPACT_GATE_DUMP_BUFFER", 50_000)  # nudge this far befo
 FORCE_AT = env_int("COMPACT_GATE_FORCE_AT", 940_000)  # tier 3: compact without a dump from here on
 FAILURE_KIND = "invalid_request"  # the StopFailure error a held compaction can cause ...
 FAILURE_PREFIXES = ("Prompt is too long", "Autocompact is thrashing")  # ... with one of these messages
-PRECOMPUTE_FRACTION = 0.8  # Claude Code precomputes the summary at ~0.8 × (window − 20K)
+TOPUPS_BEFORE_FULL = 1  # top-up requests per cycle before precomputes are left to the full compaction
+FULL_SLACK = 10_000  # an attempt this close below the compaction point is taken for the full compaction
 DISARM_SLACK = 20_000  # context fell this far below the nudge point (e.g. /rewind): start over
 REARM_GROWTH = 20_000  # after a compaction, growth needed before the next dump cycle can start
 NUDGE_EVERY = 8  # repeat an ignored nudge every N tool calls
 NUDGE_EVERY_HELD = 3  # ... and every N while compaction is being held
 REMIND_AFTER_NUDGES = 2  # tell the user once a nudge went unanswered and compaction is held ...
 REMIND_EVERY = 25_000  # ... and again every this many tokens of growth (no model context cost)
-PRECOMPUTE_SLACK = 30_000  # a hold this close below the precompute point is the precompute
 IDLE_GAP_S = 600  # an auto PreCompact after this long without hook activity is idle compaction
 DONE_AFTER_CALLS = 40  # tool calls after a dump started, without a marker, that count as finished
 PRUNE_AFTER_S = 14 * 86_400  # state and lock files of sessions idle this long are removed
@@ -200,16 +210,6 @@ def prune_old_state() -> None:
                 f.unlink()
         except OSError:
             continue
-
-
-def iso_to_epoch(ts: str | None) -> float | None:
-    """Turn a transcript ISO timestamp into epoch seconds."""
-    if not ts:
-        return None
-    try:  # Python 3.10's fromisoformat rejects the trailing "Z" Claude Code writes
-        return datetime.fromisoformat(ts[:-1] + "+00:00" if ts.endswith("Z") else ts).timestamp()
-    except ValueError:
-        return None
 
 
 def truthy(v: str | None) -> bool:
@@ -336,7 +336,7 @@ def configured_window(model: str) -> int | None:
 
 
 def thresholds(model: str, requested: str = "") -> dict:
-    """Limit, window, compaction, nudge, precompute and force points (tokens), and whether the window is assumed."""
+    """Limit, window, compaction, nudge and force points (tokens), and whether the window is assumed."""
     limit = model_limit(model, requested)
     configured = configured_window(model)
     assumed = configured is None or configured < 100_000
@@ -348,7 +348,6 @@ def thresholds(model: str, requested: str = "") -> dict:
         "assumed": assumed,
         "compact_at": compact_at,
         "nudge_at": compact_at - DUMP_BUFFER,
-        "precompute_at": int(PRECOMPUTE_FRACTION * (win - 20_000)),
         "force_at": min(limit - STOP_RESERVE - STOP_MARGIN, FORCE_AT),
     }
 
@@ -461,18 +460,166 @@ def version_notice(path: str) -> str | None:
     )
 
 
-def marker_since(path: str, since: float) -> bool:
-    """True if an assistant text block written at or after `since` has a MARKER line."""
+def newest_uuid(path: str) -> str | None:
+    """The uuid of the newest transcript entry that has one: where a dump starting now begins."""
     if not Path(path).is_file():
-        return False
+        return None
+    for e in tail_entries(path):
+        if e.get("uuid"):
+            return e["uuid"]
+    return None
+
+
+def marker_entry(path: str, after: str | None) -> dict | None:
+    """The newest assistant entry after the entry `after` (by position) with a MARKER line, or None.
+
+    Position, not time: a top-up started seconds after an earlier dump must not take that dump's
+    marker for its own.
+    """
+    if not Path(path).is_file():
+        return None
     for e in tail_entries(path, MARKER_SCAN_BYTES):
-        ts = iso_to_epoch(e.get("timestamp"))
-        if e.get("type") != "assistant" or e.get("isSidechain") or ts is None or ts < since - 2:
-            continue  # no early stop: entries are not strictly in timestamp order
+        if after and e.get("uuid") == after:
+            return None
+        if e.get("type") != "assistant" or e.get("isSidechain"):
+            continue
         for c in (e.get("message") or {}).get("content") or []:
             if isinstance(c, dict) and c.get("type") == "text" and MARKER_RE.search(c.get("text") or ""):
-                return True
+                return e
+    return None
+
+
+def is_boundary(e: dict) -> bool:
+    """A compaction boundary entry."""
+    return e.get("type") == "system" and e.get("subtype") == "compact_boundary"
+
+
+def is_reply(e: dict) -> bool:
+    """A main-thread assistant entry written by the model (not a synthetic error message)."""
+    msg = e.get("message") or {}
+    return e.get("type") == "assistant" and not e.get("isSidechain") and msg.get("model") != "<synthetic>"
+
+
+def is_work(e: dict) -> bool:
+    """Something a summary would carry: a reply, any main-thread user entry, or a prompt queued mid-turn.
+
+    Meta user entries count: another session's message (a subagent's report) is one. Counting the
+    rest of them too (a loaded skill, a local command's output) costs at most a top-up that finds
+    little to add.
+    """
+    if is_reply(e):
+        return True
+    if e.get("isSidechain"):
+        return False
+    if e.get("type") == "user":
+        return True
+    return e.get("type") == "attachment" and (e.get("attachment") or {}).get("type") == "queued_command"
+
+
+def reply_id(e: dict) -> str | None:
+    """The API response an assistant entry belongs to (one entry per content block)."""
+    return (e.get("message") or {}).get("id") or e.get("uuid")
+
+
+def replies_since(path: str, after: str | None) -> int:
+    """How many replies (API responses) came after the entry `after`; a large number when it is not found."""
+    if not after or not Path(path).is_file():
+        return 1_000
+    ids = set()
+    for e in tail_entries(path):
+        if e.get("uuid") == after:
+            return len(ids)
+        if is_boundary(e):
+            break
+        if is_reply(e):
+            ids.add(reply_id(e))
+    return 1_000
+
+
+def last_reply(path: str) -> dict | None:
+    """The newest reply since the last compaction, or None."""
+    if not Path(path).is_file():
+        return None
+    for e in tail_entries(path):
+        if is_boundary(e):
+            return None
+        if is_reply(e):
+            return e
+    return None
+
+
+def dump_is_fresh(path: str, end: dict | None) -> bool:
+    """True when a compaction written now would summarise nothing that came after the dump's end.
+
+    Claude Code keeps the last reply before the compaction (or before its background precompute
+    started), and everything after it, word for word, and summarises the rest. So the dump is
+    fresh when no work (is_work) lies between its end and that last reply.
+    """
+    uuid = (end or {}).get("uuid")
+    if not uuid or not Path(path).is_file():
+        return False
+    kept, between = None, False
+    for e in tail_entries(path):
+        if is_boundary(e):
+            return False  # the dump's end lies before the last compaction
+        if is_reply(e):
+            rid = reply_id(e)
+            kept = rid if kept is None else kept
+            if rid == kept:
+                between = False  # a user entry seen so far sits inside the kept reply
+                if e.get("uuid") == uuid:
+                    return True
+                continue
+            return e.get("uuid") == uuid and not between  # an earlier reply: the dump's end, or work
+        if kept is not None and is_work(e):
+            between = True
     return False
+
+
+def summary_gap(path: str, end: dict | None) -> dict:
+    """What the newest compaction summarised past the dump's end: work entries and rough tokens.
+
+    Read from the compaction's record in the transcript (its kept part starts at headUuid).
+    Diagnostic only: it never raises.
+    """
+    try:
+        return _summary_gap(path, end)
+    except Exception as e:  # noqa: BLE001 — a log line must never cost the re-orientation
+        return {"gap": f"error: {type(e).__name__}"}
+
+
+def _summary_gap(path: str, end: dict | None) -> dict:
+    """summary_gap() without the guard."""
+    if not Path(path).is_file():
+        return {"gap": "no-transcript"}
+    uuid = (end or {}).get("uuid")
+    info: dict | None = None
+    head, entries, tokens = None, 0, 0
+    for e in tail_entries(path):
+        if info is None:
+            if is_boundary(e):
+                meta = e.get("compactMetadata") or {}
+                head = (meta.get("preservedSegment") or {}).get("headUuid")
+                head = head or ((meta.get("preservedMessages") or {}).get("allUuids") or [None])[0]
+                info = {"trigger": meta.get("trigger"), "precomputed": bool(meta.get("precomputed"))}
+                info["pre_tokens"] = meta.get("preTokens")
+            continue
+        if is_boundary(e):
+            break
+        if e.get("isSidechain"):
+            continue
+        if uuid and e.get("uuid") == uuid:
+            return {**info, "gap_entries": entries, "gap_tokens": tokens}
+        if head is not None:  # still inside the part kept word for word
+            if e.get("uuid") == head:
+                head = None
+            continue
+        if is_work(e):
+            entries += 1
+            tokens += content_tokens((e.get("message") or {}).get("content"))
+    if info is None:
+        return {"gap": "no-boundary"}
+    return {**info, "gap": "dump-not-found" if uuid else "no-dump"}
 
 
 # ---------- dump tracking ----------
@@ -489,49 +636,102 @@ def note_dump_events(inp: dict, event: str, st: dict) -> None:
     if event == "UserPromptSubmit" and first and first[0] == f"/{SPINUP_SKILL}":
         st.pop("spinup_pending", None)
     if started:
-        st.update(dump_started_at=time.time(), dump_calls=0)
+        st.update(
+            dump_started_at=time.time(),
+            dump_calls=0,
+            dump_from=newest_uuid(inp.get("transcript_path") or ""),
+            dump_typed=event == "UserPromptSubmit",  # a typed /mf:dump's turn is the dump
+        )
         st.pop("dump_done_ctx", None)
+        st.pop("want", None)  # the request is being answered
     elif event == "PostToolUse" and "dump_started_at" in st:
         st["dump_calls"] = st.get("dump_calls", 0) + 1
 
 
+def finish_dump(inp: dict, event: str, st: dict, ctx: int | None, th: dict) -> str | None:
+    """Record the end of a running dump, if it has ended; return how ('marker', 'turn-end', 'turn-end-unmarked', 'calls') or None.
+
+    The end is the reply holding the newest MARKER line since the dump started. Without one, a typed
+    /mf:dump ends at the last reply of its turn, its turn being the dump. A dump Claude started itself
+    (Skill call) that ends its turn, or runs DONE_AFTER_CALLS tool calls, without a marker counts as
+    finished with no known end, since task work may follow it in the same turn: it stops the requests
+    but never counts as fresh.
+    """
+    if "dump_started_at" not in st:
+        return None
+    path = inp.get("transcript_path") or ""
+    end, how = marker_entry(path, st.get("dump_from")), "marker"
+    if end is None:
+        if event == "Stop" and st.get("dump_typed"):
+            how, end = "turn-end", last_reply(path)
+        elif event == "Stop":
+            how = "turn-end-unmarked"
+        elif st.get("dump_calls", 0) >= DONE_AFTER_CALLS:
+            how = "calls"
+        else:
+            return None
+    st["dump_done_ctx"] = ctx if ctx is not None else th["compact_at"]
+    st["dump_end"] = {"uuid": (end or {}).get("uuid"), "how": how}
+    for k in ("dump_started_at", "dump_calls", "dump_from", "dump_typed"):
+        st.pop(k, None)
+    return how
+
+
 def cover_span(th: dict) -> int:
-    """How far past a finished dump a compaction is still covered: spans precompute to threshold."""
+    """How far past a finished dump a compaction still counts as near it: a quarter of the window plus 20K."""
     return max(DUMP_BUFFER + 50_000, th["window"] // 4 + 20_000)
 
 
-def dump_status(inp: dict, event: str, st: dict, ctx: int | None, th: dict) -> str:
-    """'none', 'running' or 'done' (a finished dump within cover_span below ctx); records finishes in `st`."""
-    start = st.get("dump_started_at")
-    if start is not None:
-        finished = (
-            event == "Stop"  # the dump's turn is over
-            or st.get("dump_calls", 0) >= DONE_AFTER_CALLS
-            or marker_since(inp.get("transcript_path") or "", start)
-        )
-        if not finished:
-            return "running"
-        st["dump_done_ctx"] = ctx if ctx is not None else th["compact_at"]
-        st.pop("dump_started_at", None)
-        st.pop("dump_calls", None)
+def covered(st: dict, ctx: int | None, th: dict) -> bool:
+    """A finished dump within cover_span() tokens below ctx: the /compact rule, and a bound on freshness."""
     done = st.get("dump_done_ctx")
-    if done is None:
-        return "none"
-    return "done" if ctx is None or ctx - done <= cover_span(th) else "none"
+    if done is None or "dump_started_at" in st:
+        return False
+    return ctx is None or ctx - done <= cover_span(th)
+
+
+def next_request(st: dict, ctx: int, th: dict, path: str) -> str | None:
+    """What a held automatic compaction asks for: 'dump', 'top-up', or None (wait for the full compaction).
+
+    Where the full compaction can be held, top-ups stop after TOPUPS_BEFORE_FULL: a later stale precompute
+    is held silently, and the full compaction, retried on every request, gets its dump right before it.
+    The full compaction is the attempt near the compaction point, or one that came at most one reply after
+    the previous hold (a precompute is retried only after growth): the window may be smaller than believed.
+    """
+    if st.get("want"):
+        return st["want"]
+    if not covered(st, ctx, th):
+        return "dump"  # no dump this cycle, or one too old to top up
+    room = th["compact_at"] < th["force_at"]
+    if st.get("topups", 0) < TOPUPS_BEFORE_FULL or not room:
+        st["topups"] = st.get("topups", 0) + 1
+        return "top-up"
+    if ctx >= th["compact_at"] - FULL_SLACK or replies_since(path, st.get("held_from")) <= 1:
+        return "top-up"
+    return None
 
 
 # ---------- messages ----------
 
 
-def nudge_text(ctx: int, th: dict) -> str:
-    """What Claude is told when the dump is due."""
+def nudge_text(ctx: int, kind: str) -> str:
+    """What Claude is told when a dump ('dump') or a top-up ('top-up') is due."""
+    if kind == "top-up":
+        ask = (
+            "but work came after the last mf:dump, and the compaction summary would include it; the "
+            "compaction waits until it is in project memory. At the next sensible break, invoke the mf:dump "
+            'skill again (Skill tool, skill "mf:dump") for a short top-up: only what happened since the last dump.'
+        )
+    else:
+        ask = (
+            "and the compaction waits until this session's state is in project memory. At the next sensible "
+            'break (finish the current small step first), invoke the mf:dump skill (Skill tool, skill "mf:dump").'
+        )
     return (
-        f"[compact-gate] Context is at ~{ctx // 1000}K tokens; auto-compaction is due (around "
-        f"~{th['compact_at'] // 1000}K, or now if it has been held) and is held until this session's "
-        "state is in project memory. At the next sensible break (finish the current small step first), "
-        f'invoke the mf:dump skill (Skill tool, skill "mf:dump"). When the dump has fully finished, write '
-        f"the line {MARKER} on its own in your reply, then carry on with the task. Compaction then "
-        "proceeds automatically and you will be re-oriented from memory afterwards."
+        f"[compact-gate] Context is at ~{ctx // 1000}K tokens. Claude Code is preparing to compact this "
+        f"conversation, {ask} Right after the dump's last memory write, write the line {MARKER} on its own "
+        "in your reply, then carry on with the task. The compaction then goes ahead, and you will be "
+        "re-oriented from memory afterwards."
     )
 
 
@@ -547,8 +747,10 @@ SPINUP = (
 )
 
 REORIENT = (
-    "[compact-gate] The conversation was just compacted automatically, right after mf:dump saved "
-    f"this session's state to project memory. {SPINUP}"
+    "[compact-gate] The conversation was just compacted automatically. Its summary was written right after "
+    "mf:dump saved this session's state to project memory, so memory covers everything the summary covers. "
+    "The messages after the summary, kept word for word, are newer than memory: where they disagree with "
+    f"it, they win. {SPINUP}"
 )
 
 REORIENT_MANUAL = (
@@ -565,20 +767,35 @@ REORIENT_FORCED = (
 
 # ---------- event handlers: each returns (exit code, stdout object or None, stderr text) ----------
 
-CYCLE_KEYS = ("armed_at", "nudges", "calls", "held", "hold_ctx", "failed_while_held", "reminded_ctx")
+CYCLE_KEYS = (
+    "armed_at",
+    "nudges",
+    "calls",
+    "held",
+    "hold_ctx",
+    "failed_while_held",
+    "reminded_ctx",
+    "want",
+    "topups",
+    "held_from",
+)
 
 
 def arm_if_due(st: dict, ctx: int, th: dict) -> None:
     """Start or cancel a dump cycle according to the context size.
 
-    After a compaction the first reading is the floor; a new cycle needs REARM_GROWTH tokens on
-    top of it. A held cycle is cancelled only if the context shrank well below the hold (/rewind):
-    a hold means Claude Code wants to compact, whatever the hook believes the window is.
+    Arming at the nudge point asks for a dump unless a recent one exists (an early warning: the
+    held compaction decides). After a compaction the first reading is the floor; a new cycle needs
+    REARM_GROWTH tokens on top of it. A held cycle is cancelled only if the context shrank well
+    below the hold (/rewind): a hold means Claude Code wants to compact, whatever the hook believes
+    the window is.
     """
     if st.pop("post_compact", False):
         st["floor"] = ctx
     if "armed_at" not in st and ctx >= max(th["nudge_at"], st.get("floor", 0) + REARM_GROWTH):
         st.update(armed_at=time.time(), nudges=0, calls=0)
+        if "dump_started_at" not in st and not covered(st, ctx, th):
+            st["want"] = "dump"
     elif "armed_at" in st:
         shrank = ctx < st["hold_ctx"] - 2 * DISARM_SLACK if st.get("held") else ctx < th["nudge_at"] - DISARM_SLACK
         if shrank:
@@ -596,21 +813,18 @@ def on_activity(inp: dict, event: str) -> tuple[int, dict | None, str]:
         st.pop("failed_while_held", None)  # a tool ran or a turn completed: requests get through
     ctx, model, requested = context_tokens(inp.get("transcript_path") or "")
     th = thresholds(model, requested)
+    if how := finish_dump(inp, event, st, ctx, th):
+        log(event, sid, ctx=ctx, action="dump-done", end=how)
     if ctx is None:
-        if event == "Stop":
-            dump_status(inp, event, st, None, th)  # a dump's turn still ends
         save_state(sid, st)
         return 0, None, ""
     arm_if_due(st, ctx, th)
-    before = st.get("dump_done_ctx")
-    status = dump_status(inp, event, st, ctx, th)
-    if st.get("dump_done_ctx") != before and st.get("dump_done_ctx") is not None:
-        log(event, sid, ctx=ctx, action="dump-done")
     out: dict[str, object] | None = None
-    if status == "none" and "armed_at" in st:
+    want = st.get("want")
+    if want and "dump_started_at" not in st:
         if event == "Stop":
             if not inp.get("stop_hook_active"):
-                out = {"decision": "block", "reason": nudge_text(ctx, th)}
+                out = {"decision": "block", "reason": nudge_text(ctx, want)}
                 st["nudges"] = st.get("nudges", 0) + 1
                 log(event, sid, ctx=ctx, action="stop-nudge")
             else:  # Claude ignored the request at a turn end: tell the user, if compaction is really held
@@ -625,8 +839,8 @@ def on_activity(inp: dict, event: str) -> tuple[int, dict | None, str]:
             if st.get("nudges", 0) == 0 or st["calls"] >= every or event == "UserPromptSubmit":
                 st["nudges"] = st.get("nudges", 0) + 1
                 st["calls"] = 0
-                out = {"hookSpecificOutput": {"hookEventName": event, "additionalContext": nudge_text(ctx, th)}}
-                log(event, sid, ctx=ctx, action="nudge", n=st["nudges"])
+                out = {"hookSpecificOutput": {"hookEventName": event, "additionalContext": nudge_text(ctx, want)}}
+                log(event, sid, ctx=ctx, action="nudge", n=st["nudges"], want=want)
             last = st.get("reminded_ctx")
             due = last is None or ctx - last >= REMIND_EVERY
             if st.get("held") and st.get("nudges", 0) >= REMIND_AFTER_NUDGES and due:
@@ -634,7 +848,7 @@ def on_activity(inp: dict, event: str) -> tuple[int, dict | None, str]:
                 out["systemMessage"] = REMINDER
                 st["reminded_ctx"] = ctx
                 log(event, sid, ctx=ctx, action="remind")
-    # status "running": the dump is under way, so no nudging and no blocking
+    # a dump under way, or nothing asked: no nudging and no blocking
     if event != "Stop" and (note := version_notice(inp.get("transcript_path") or "")):
         out = out or {}
         out["systemMessage"] = f"{out['systemMessage']}\n{note}" if out.get("systemMessage") else note
@@ -643,20 +857,26 @@ def on_activity(inp: dict, event: str) -> tuple[int, dict | None, str]:
 
 
 def on_precompact(inp: dict) -> tuple[int, dict | None, str]:
-    """PreCompact: hold an automatic compaction (or precompute) until a covering dump has finished."""
+    """PreCompact: hold an automatic compaction (or precompute) until a fresh dump comes right before it."""
     sid = inp["session_id"]
     st = load_state(sid)
     trigger = inp.get("trigger")
-    ctx, model, requested = context_tokens(inp.get("transcript_path") or "")
+    path = inp.get("transcript_path") or ""
+    ctx, model, requested = context_tokens(path)
     th = thresholds(model, requested)
-    status = dump_status(inp, "PreCompact", st, ctx, th)
-    if trigger != "auto":  # never held; after it, spinup only if a fresh dump covers it
+    if how := finish_dump(inp, "PreCompact", st, ctx, th):
+        log("PreCompact", sid, ctx=ctx, action="dump-done", end=how)
+    running = "dump_started_at" in st
+    status = "running" if running else "done" if covered(st, ctx, th) else "none"
+    if trigger != "auto":  # never held; after it, spinup only if a recent dump covers it
         st["last_trigger"] = "manual-dumped" if status == "done" else "manual"
         save_state(sid, st)
         log("PreCompact", sid, trigger=trigger, action="allow-manual", dump=status)
         return 0, None, ""
 
-    st.pop("last_trigger", None)  # a manual /compact that never happened must not label this one
+    if str(st.get("last_trigger", "")).startswith("manual"):
+        st.pop("last_trigger")  # a manual /compact that never happened must not label this one
+    # An "auto" label stays: a summary precomputed after a fresh dump may still be swapped in.
 
     def hold_silently(action: str) -> tuple[int, None, str]:
         save_state(sid, st)
@@ -669,25 +889,28 @@ def on_precompact(inp: dict) -> tuple[int, dict | None, str]:
         log("PreCompact", sid, ctx=ctx, action=action)
         return 0, None, ""
 
-    if status == "done":
+    if status == "done" and dump_is_fresh(path, st.get("dump_end")):
         return allow("allow-dumped", "auto")
     if ctx is None:
         return allow("allow-unknown-size", "auto-forced")  # holding blind could run into the hard stop
     if ctx >= th["force_at"]:
         return allow("allow-forced", "auto-forced")
-    if st.get("failed_while_held") and status != "running":
+    if st.get("failed_while_held") and not running:
         return allow("allow-stuck", "auto-forced")  # requests are failing while compaction is held
     if time.time() - st.get("active_at", time.time()) >= IDLE_GAP_S:
         return hold_silently("hold-idle")  # Claude Code's idle compaction: skipped, not a reason to dump
-    early = th["precompute_at"] - PRECOMPUTE_SLACK <= ctx < th["nudge_at"]
-    if "armed_at" not in st and early and not th["assumed"]:
-        return hold_silently("hold-precompute")  # the nudge comes at nudge_at
     if "armed_at" not in st:
         st.update(armed_at=time.time(), nudges=0, calls=NUDGE_EVERY_HELD)  # nudge on the next tool call
+    request = None if running else next_request(st, ctx, th, path)
+    if request and not st.get("want"):
+        st.update(want=request, nudges=0)  # a new request: nudge on the next tool call
+    st["held_from"] = newest_uuid(path)  # where this hold happened, to tell a per-request retry
     st["held"] = st.get("held", 0) + 1
     st["hold_ctx"] = min(st.get("hold_ctx", ctx), ctx)
     save_state(sid, st)
-    log("PreCompact", sid, ctx=ctx, action="hold", held=st["held"], dump=status)
+    stale = "stale" if status == "done" else status
+    action = "hold" if running or request else "hold-until-full"  # top-ups spent: wait for the full one
+    log("PreCompact", sid, ctx=ctx, action=action, held=st["held"], dump=stale, want=st.get("want"))
     return 2, None, REMINDER  # stderr goes to Claude Code's debug log only; the user sees systemMessage
 
 
@@ -742,7 +965,8 @@ def on_session_start(inp: dict) -> tuple[int, dict | None, str]:
     A resumed session has the same conversation, so its state (a fresh dump, a pending spinup) stays.
     """
     sid = inp["session_id"]
-    last = load_state(sid).get("last_trigger")
+    old = load_state(sid)
+    last = old.get("last_trigger")
     source = inp.get("source")
     if source == "resume":  # the resume itself is activity: what follows is not an idle compaction
         st = load_state(sid)
@@ -757,7 +981,8 @@ def on_session_start(inp: dict) -> tuple[int, dict | None, str]:
         fresh["spinup_pending"] = SPINUP_DENIALS
     save_state(sid, fresh)
     prune_old_state()
-    log("SessionStart", sid, source=source, last_trigger=last)
+    gap = summary_gap(inp.get("transcript_path") or "", old.get("dump_end")) if source == "compact" else {}
+    log("SessionStart", sid, source=source, last_trigger=last, **gap)
     if source != "compact" or last == "manual":
         return 0, None, ""
     texts = {"auto": REORIENT, "manual-dumped": REORIENT_MANUAL}

@@ -103,10 +103,25 @@ window: compaction at 367K, and the dump request at 317K. Covered:
 - **nudging**: silent below the request point; the request repeats while
   ignored, and a turn end is blocked once;
 - **holding**: an automatic compaction is held until a dump has finished. A
-  running dump keeps it held, and a finished dump covers only so far. The
-  precompute below the request point is held silently;
+  running dump keeps it held. The first attempt, a precompute below the request
+  point included, asks for the dump;
+- **fresh dump**: an attempt goes through only if nothing its summary would
+  cover came after the dump's end. A prompt after the last reply, or a tool call
+  in the marker's own reply, is kept word for word and does not count; a tool
+  result followed by another reply does, and so do another session's message
+  and a prompt queued mid-turn. A stale attempt asks for one top-up, then waits
+  for the compaction itself: within 10K of the compaction point, or retried one
+  reply after the last hold (a window smaller than believed). Without room to
+  hold that, every stale attempt asks for a top-up. A summary allowed after a
+  dump keeps its label through a later hold;
 - **dump tracking**: a dump starts with a `Skill` call or a typed `/mf:dump`. It
-  finishes with its marker line, at the end of its turn, or after 40 calls;
+  ends at the reply with its marker line (by position, so a top-up never takes an
+  earlier marker); a typed `/mf:dump` without one ends at the end of its turn.
+  A `Skill`-started dump that ends its turn, or runs 40 calls, without a marker
+  counts as finished but never fresh;
+- **summary gap**: after a compaction, the log records how many messages its
+  summary covered past the dump's end, and an unreadable compaction record
+  still leaves the re-orientation in place;
 - **forcing**: at the forced point, which `COMPACT_GATE_FORCE_AT` can move; on an
   unknown size; after requests failed during a hold. Tool results since the last
   reply count, but images and duplicated results do not count as bytes;
@@ -121,7 +136,7 @@ window: compaction at 367K, and the dump request at 317K. Covered:
   entrypoints, auto-compaction off, and a standalone copy registered in
   `settings.json` that still exists;
 - **idle compaction**: an automatic compaction after ten minutes without hook
-  activity is held silently and starts no dump cycle, unless a dump covers it;
+  activity is held silently and starts no dump cycle, unless a fresh dump covers it;
 - **robustness**: a malformed `COMPACT_GATE_WINDOW` counts as unset, and
   `COMPACT_GATE_DUMP_BUFFER=0` is kept. A session's lock file is refreshed on
   use, so pruning never removes a live one. A held automatic compaction clears a

@@ -16,11 +16,11 @@ cg calls mf's skills, so install both. To pause it without uninstalling: `/plugi
 
 In an interactive session:
 
-1. **Dump first.** 50K tokens before Claude Code's auto-compaction point (with a window set; see below), the gate asks Claude to run `/mf:dump` at the next natural break. It holds the automatic compaction until the dump has finished, and holds the background summary Claude Code precomputes at ~80% too, silently. Claude Code's idle compaction is held as well and so skipped. With a 1-hour prompt cache, it runs about 54 minutes into an idle spell from 200K tokens, and cg recognises it as an automatic compaction after ten minutes without hook activity. It never starts a dump request, though Claude Code may show its own "compaction blocked by PreCompact hook" notice when you come back. If Claude ignores the request while compaction is held, you see the three commands to run, one per line. The reminder repeats every 25K tokens and costs no model context.
+1. **Dump right before the summary.** Claude Code writes the summary of an automatic compaction either in the background, precomputed from ~80% of the window, or when the compaction runs. Either way it keeps the last reply, and everything after it, word for word, and summarises the rest. At Claude Code's first attempt, the gate holds it and asks Claude to run `/mf:dump` at the next natural break; it also asks 50K tokens before the auto-compaction point (with a window set; see below) if no attempt came first. It lets an attempt through only if nothing the summary would cover came after the dump's end: the reply where Claude writes its completion marker or, for a `/mf:dump` you type, the last reply of its turn. A dump Claude started itself without the marker has no known end, so it is never enough on its own. Another session's message, such as a subagent's report, counts as something the summary covers. When work came after it, the gate holds the attempt and asks for a short top-up dump. After one top-up it holds a stale precompute silently (a fresh one still goes through) and waits for the compaction itself: Claude Code retries that on every request, so the dump lands right before it. The gate tells that retry apart by the attempt's size, or by its coming one reply after the last hold, so a window smaller than the gate can read is handled too. Claude Code's idle compaction is held as well and so skipped. With a 1-hour prompt cache, it runs about 54 minutes into an idle spell from 200K tokens, and cg recognises it as an automatic compaction after ten minutes without hook activity. It never starts a dump request, though Claude Code may show its own "compaction blocked by PreCompact hook" notice when you come back. If Claude ignores the request while compaction is held, you see the three commands to run, one per line. The reminder repeats every 25K tokens and costs no model context.
 2. **Forced only when it must.** At 940K tokens, near where Claude Code would stop the turn, or when requests start failing because of the hold, the gate lets compaction run without a dump. Claude is then told that memory may be behind the summary.
 3. **Spinup after.** After the compaction, Claude must run `/mf:spinup` before any other tool call. At most two calls are refused, so it is never locked out. It then carries on with the task.
 
-A manual `/compact` is never held. When a fresh `/mf:dump` covers it, spinup follows it too, so `/mf:dump` then `/compact` is the on-demand checkpoint.
+A manual `/compact` is never held. When a recent `/mf:dump` covers it (one within the last quarter of the window), spinup follows it too, so `/mf:dump` then `/compact` is the on-demand checkpoint.
 
 Left alone:
 
@@ -37,13 +37,13 @@ The gate follows Claude Code's own compaction point, about 33K tokens below the 
 { "modelSettings": { "claude-opus-5-5": { "autoCompactWindow": 783000 } } }
 ```
 
-This compacts at ~750K, with the dump requested at ~700K.
+This compacts at ~750K. The dump is asked for at Claude Code's first precompute attempt (about 650K in the two cycles logged so far), or at ~700K if none came first.
 
-Sometimes a 1M-token model's window is the full context. That is Claude Code's fallback, unless its own defaults lower it. Then there is no such room: the compaction point (~967K) lies past the forced point. The gate asks for the dump at Claude Code's background precompute (~784K) instead, and holds that until the dump has finished. The compaction itself goes ahead, covered by that dump when there was one.
+Sometimes a 1M-token model's window is the full context. That is Claude Code's fallback, unless its own defaults lower it. Then there is no such room: the compaction point (~967K) lies past the forced point. The gate then works on the background precompute (from ~80% of the window) alone: it asks for a dump, and for a top-up each time work came after it, with no cap, until a precompute starts right after a dump. That can mean several top-ups in one cycle. The compaction itself goes ahead at the forced point, without a fresh dump if no precompute got one.
 
 Environment knobs, all optional:
 
-- `COMPACT_GATE_DUMP_BUFFER`: how far before compaction to ask. Default `50k`.
+- `COMPACT_GATE_DUMP_BUFFER`: how far before compaction to ask, when no compaction attempt has asked first. Default `50k`.
 - `COMPACT_GATE_FORCE_AT`: the forced point. Default `940k`.
 - `COMPACT_GATE_WINDOW`: the window, overriding what Claude Code's settings say. Use it when the window is set somewhere the gate cannot read.
 - `COMPACT_GATE_ENTRYPOINTS`: which session kinds it acts in.
@@ -56,7 +56,7 @@ Environment knobs, all optional:
     - On stock macOS, `/usr/bin/python3` is 3.9. Install a newer one (for example with Homebrew) ahead of it on `PATH`.
     - The `python3` is whichever one the environment that launched Claude Code provides. An activated venv, pyenv or conda interpreter older than 3.10 turns every hook event into a hook error.
 - **Not Windows.** Without Git Bash, Claude Code runs hook commands in PowerShell, which cannot run this one, so every hook event would end in a non-blocking hook error. With Git Bash, the gate itself fails, because it needs `fcntl`. Every entry sets `onFailure: "continue"`, so neither case can block a tool call.
-- **State and log** live in `~/.claude/compact-gate/`.
+- **State and log** live in `~/.claude/compact-gate/`. After each compaction, the log's `SessionStart` line records how many messages the summary covered past the dump's end (`gap_entries`, 0 when the dump came right before it), read from the compaction's own record in the transcript.
 - **Claude Code internals.** It reads Claude Code's transcript format and compaction thresholds, which are undocumented. They were validated on Claude Code 2.1.334. On any other version it says so, once per version.
 - **Fails open.** An error of its own never blocks anything.
 

@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 import unittest
+import uuid
 from datetime import datetime
 from datetime import UTC
 from pathlib import Path
@@ -73,10 +74,11 @@ class Gate(unittest.TestCase):
         with self.tp.open("a") as f:
             f.write(json.dumps(entry) + "\n")
 
-    def ctx(self, tokens, model=OPUS, t=None, requested=None):
-        """An assistant entry carrying usage (a thinking block: not a text reply)."""
+    def ctx(self, tokens, model=OPUS, t=None, requested=None, msg_id=None):
+        """An assistant entry carrying usage (a thinking block: not a text reply); returns its uuid."""
         e = {
             "type": "assistant",
+            "uuid": str(uuid.uuid4()),
             "isSidechain": False,
             "timestamp": iso(t or time.time()),
             "message": {
@@ -92,15 +94,24 @@ class Gate(unittest.TestCase):
         }
         if requested:
             e["requestedModel"] = requested
+        if msg_id:
+            e["message"]["id"] = msg_id
         self.add(e)
+        return e["uuid"]
 
-    def text(self, body, t=None):
-        self.add({
+    def text(self, body, t=None, msg_id=None):
+        """An assistant text entry; returns its uuid."""
+        e = {
             "type": "assistant",
+            "uuid": str(uuid.uuid4()),
             "isSidechain": False,
             "timestamp": iso(t or time.time()),
             "message": {"model": OPUS, "content": [{"type": "text", "text": body}]},
-        })
+        }
+        if msg_id:
+            e["message"]["id"] = msg_id
+        self.add(e)
+        return e["uuid"]
 
     def run_hook(self, event, raw=None, env_extra=None, teammate=False, **extra) -> tuple[int, Any, str]:
         inp = {
@@ -187,13 +198,11 @@ class Gate(unittest.TestCase):
         self.assertIsNone(self.run_hook("Stop", stop_hook_active=True)[1])  # cadence: not again before +25K
         self.assertFalse(any(o and "systemMessage" in o for o in (self.tool()[1] for _ in range(4))))
 
-    def test_early_auto_precompact_held_silently(self):
+    def test_early_auto_precompact_asks_for_the_dump(self):
         self.ctx(305_000)  # Claude Code's background precompute, below the 317K nudge point
         self.assertEqual(self.precompact(), 2)
-        self.assertIsNone(self.tool()[1])  # silent: the dump request waits for the nudge point
-        self.assertNotIn("armed_at", self.state())
-        self.ctx(318_000)
-        self.assertIn("mf:dump", self.ctx_of(self.tool()[1]))
+        self.assertIn("mf:dump", self.ctx_of(self.tool()[1]))  # asked at the first attempt, not at 317K
+        self.assertIn("armed_at", self.state())
 
     def test_hold_even_if_never_armed(self):
         self.ctx(370_000)
@@ -244,7 +253,8 @@ class Gate(unittest.TestCase):
         self.ctx(330_000)
         self.assertIsNone(self.run_hook("Stop", stop_hook_active=False)[1])  # no block: the dump ran
         self.ctx(370_000)
-        self.assertEqual(self.precompact(), 0)
+        self.assertEqual(self.precompact(), 2)  # no marker: its turn may hold task work after the dump
+        self.assertIn("short top-up", self.ctx_of(self.tool()[1]))
 
     def test_typed_dump_command_finished_by_turn_end(self):
         self.ctx(320_000)
@@ -262,7 +272,8 @@ class Gate(unittest.TestCase):
             self.tool()
         self.assertEqual(self.precompact(), 2)
         self.tool()
-        self.assertEqual(self.precompact(), 0)
+        self.assertEqual(self.precompact(), 2)  # finished, with no known end: never fresh
+        self.assertIn("short top-up", self.ctx_of(self.tool()[1]))  # not running any more: a top-up is asked
 
     def test_marker_before_dump_start_does_not_count(self):
         self.ctx(320_000)
@@ -285,14 +296,14 @@ class Gate(unittest.TestCase):
         self.ctx(370_000)
         self.assertEqual(self.precompact(), 2)
 
-    def test_proactive_dump_shortly_before_nudge_covers_cycle(self):
+    def test_proactive_dump_skips_the_early_request_not_the_check(self):
         self.ctx(300_000)  # below the 317K nudge point
         self.dump_call()
         self.run_hook("Stop", stop_hook_active=False)  # finished at 300K ≥ 317K - 50K
         self.ctx(320_000)
         self.assertIsNone(self.tool()[1])  # no nudge: already dumped
         self.ctx(370_000)
-        self.assertEqual(self.precompact(), 0)
+        self.assertEqual(self.precompact(), 2)  # replies came after the dump: the summary would hold them
 
     def test_old_dump_does_not_cover_cycle(self):
         self.ctx(150_000)
@@ -450,7 +461,7 @@ class Gate(unittest.TestCase):
         self.ctx(710_000)
         self.tool()  # the next hook call notices the finished dump at 710K
         self.ctx(867_000)
-        self.assertEqual(self.precompact(), 0)  # 157K later: covered (span 245K)
+        self.assertEqual(self.precompact(), 2)  # replies since the dump: not fresh, though within the 245K span
 
     def test_large_window_threshold_not_forced_before_compaction_point(self):
         self.write_settings({"autoCompactWindow": 900000})
@@ -508,6 +519,205 @@ class Gate(unittest.TestCase):
         self.dump_call()
         self.text(f"`{MARKER}`")
         self.ctx(370_000)
+        self.assertEqual(self.precompact(), 0)
+
+    # --- the dump comes right before what the summary covers ---
+    def user(self, content: str | list = "go on"):
+        """A main-thread user entry: a prompt, or a tool result when content is a list; returns its uuid."""
+        e = {
+            "type": "user",
+            "uuid": str(uuid.uuid4()),
+            "isSidechain": False,
+            "timestamp": iso(time.time()),
+            "message": {"role": "user", "content": content},
+        }
+        self.add(e)
+        return e["uuid"]
+
+    def result(self):
+        return self.user([{"type": "tool_result", "tool_use_id": "toolu_1", "content": "ok"}])
+
+    def dumped(self, msg_id=None):
+        """A dump answered by its marker reply; returns that reply's uuid."""
+        self.dump_call()
+        return self.text(MARKER, msg_id=msg_id)
+
+    def restart(self):
+        self.tp.write_text("")
+        self.run_hook("SessionStart", source="clear")
+
+    def last_log(self, event):
+        lines = (self.home / ".claude" / "compact-gate" / "log").read_text().splitlines()
+        return [r for r in map(json.loads, lines) if r["event"] == event][-1]
+
+    def test_work_after_the_dump_asks_for_a_top_up(self):
+        self.ctx(320_000)
+        self.tool()  # the early request
+        self.dumped()
+        self.user()  # the next prompt ...
+        self.ctx(330_000)  # ... and its reply: a summary written now would cover both
+        self.assertEqual(self.precompact(), 2)
+        self.assertIn("short top-up", self.ctx_of(self.tool()[1]))
+        self.dumped()
+        self.assertEqual(self.precompact(), 0)
+        self.assertEqual(self.state().get("last_trigger"), "auto")
+
+    def test_what_the_kept_last_reply_lets_through(self):
+        rows = {  # what follows the marker reply ("m1") → the attempt's exit code
+            "a new prompt": (["prompt"], 0),  # it follows the last reply: kept word for word
+            "a tool call in the marker's own reply": (["same reply", "result"], 0),
+            "a tool result, then another reply": (["result", "reply"], 2),  # the result would be summarised
+        }
+        steps = {
+            "prompt": self.user,
+            "result": self.result,
+            "same reply": lambda: self.text("calling a tool", msg_id="m1"),
+            "reply": lambda: self.ctx(325_000, msg_id="m2"),
+        }
+        for name, (after, rc) in rows.items():
+            with self.subTest(name):
+                self.restart()
+                self.ctx(320_000, msg_id="m0")
+                self.dumped(msg_id="m1")
+                for step in after:
+                    steps[step]()
+                self.assertEqual(self.precompact(), rc)
+
+    def test_input_that_is_not_a_plain_prompt_still_counts_as_work(self):
+        peer = {"isMeta": True, "origin": {"kind": "peer"}}  # another session's message, e.g. a subagent's report
+        rows = {
+            "another session's message": {"type": "user", **peer, "message": {"content": "Another Claude session…"}},
+            "a prompt queued mid-turn": {"type": "attachment", "attachment": {"type": "queued_command"}},
+        }
+        for name, entry in rows.items():
+            with self.subTest(name):
+                self.restart()
+                self.ctx(320_000)
+                self.dumped()
+                self.add({**entry, "uuid": str(uuid.uuid4()), "isSidechain": False, "timestamp": iso(time.time())})
+                self.ctx(330_000)  # the reply to it: the summary would cover what arrived
+                self.assertEqual(self.precompact(), 2)
+
+    def test_full_compaction_found_by_its_retries_when_the_window_is_smaller(self):
+        self.ctx(240_000)  # the hook believes 400K (compaction at 367K); Claude Code compacts far earlier
+        self.precompact()
+        self.dumped()
+        self.user()
+        self.ctx(245_000)
+        self.precompact()  # stale: the one top-up
+        self.dumped()
+        self.user()
+        self.ctx(250_000)
+        self.assertEqual(self.precompact(), 2)  # stale again, far below 367K: taken for a precompute
+        self.assertIsNone(self.tool()[1])
+        self.result()
+        self.ctx(252_000, msg_id="r9")  # one reply (two entries) later Claude Code tries again:
+        self.text("Reading the next file.", msg_id="r9")  # a compaction retried on every request
+        self.assertEqual(self.precompact(), 2)
+        self.assertIn("short top-up", self.ctx_of(self.tool()[1]))
+
+    def test_the_marker_not_the_turn_end_marks_the_dump_end(self):
+        self.ctx(320_000)
+        self.dumped()
+        self.result()
+        self.ctx(330_000)  # the dump's turn goes on with other work
+        self.run_hook("Stop", stop_hook_active=False)
+        self.assertEqual(self.precompact(), 2)
+
+    def test_one_top_up_then_the_full_compaction_gets_the_dump(self):
+        self.ctx(305_000)
+        self.assertEqual(self.precompact(), 2)  # the first precompute attempt asks for the dump
+        self.dumped()
+        self.user()
+        self.ctx(312_000)
+        self.assertEqual(self.precompact(), 2)  # stale: one top-up
+        self.assertIn("short top-up", self.ctx_of(self.tool()[1]))
+        self.dumped()
+        self.user()
+        self.ctx(330_000)
+        self.assertEqual(self.precompact(), 2)  # stale again, 37K below the 367K compaction point
+        self.assertIsNone(self.tool()[1])  # no third request for a precompute
+        self.user()
+        self.ctx(345_000)
+        self.result()
+        self.ctx(360_000)  # two replies on, but within 10K of 367K: the full compaction by its size
+        self.assertEqual(self.precompact(), 2)
+        self.assertIn("short top-up", self.ctx_of(self.tool()[1]))
+        self.dumped()
+        self.assertEqual(self.precompact(), 0)
+
+    def test_without_room_to_hold_every_stale_attempt_asks_for_a_top_up(self):
+        self.write_settings({})  # assumed 1M window: the full compaction (~967K) lies past the 940K force point
+        fable = "claude-fable-5-2"
+        self.ctx(790_000, model=fable)
+        self.precompact()
+        for tokens in (800_000, 810_000):
+            self.dumped()
+            self.user()
+            self.ctx(tokens, model=fable)
+            self.assertEqual(self.precompact(), 2)
+            self.assertIn("short top-up", self.ctx_of(self.tool()[1]))
+
+    def test_a_later_hold_keeps_the_dumped_label_for_the_swap(self):
+        self.ctx(320_000)
+        self.dumped()
+        self.assertEqual(self.precompact(), 0)  # the precompute starts right after the dump
+        self.user()
+        self.ctx(340_000)
+        self.assertEqual(self.precompact(), 2)  # a later attempt before the swap: stale, held
+        out = self.ctx_of(self.run_hook("SessionStart", source="compact")[1])  # the precomputed summary goes in
+        self.assertNotIn("WITHOUT", out)
+        self.assertIn("kept word for word", out)  # memory is older than the messages after the summary
+        self.assertIsNotNone(self.pre("Read"))  # spinup enforced
+
+    def boundary(self, meta):
+        self.add({
+            "type": "system",
+            "subtype": "compact_boundary",
+            "uuid": str(uuid.uuid4()),
+            "timestamp": iso(time.time()),
+            "compactMetadata": meta,
+        })
+
+    def test_gap_logged_after_a_compaction(self):
+        rows = (  # name, cut two replies after the dump, how the record names the kept part
+            ("cut at the marker reply", False, "segment"),
+            ("cut two replies later", True, "segment"),
+            ("a record with only the kept message list", True, "list"),
+        )
+        for name, later, kept_as in rows:
+            with self.subTest(name):
+                self.restart()
+                self.ctx(320_000)
+                head = self.dumped()
+                self.tool()  # notices the marker: the dump's end is recorded
+                if later:
+                    self.user()
+                    self.ctx(330_000)
+                    self.user()
+                    head = self.ctx(340_000)
+                self.user()
+                meta = {"trigger": "auto", "preTokens": 371_000, "precomputed": True}
+                if kept_as == "segment":
+                    meta["preservedSegment"] = {"headUuid": head}
+                else:
+                    meta["preservedMessages"] = {"allUuids": [head, str(uuid.uuid4())]}
+                self.boundary(meta)
+                self.run_hook("SessionStart", source="compact")
+                rec = self.last_log("SessionStart")
+                self.assertEqual(rec["gap_entries"], 3 if later else 0)  # a prompt, a reply, a prompt
+                self.assertIs(rec["precomputed"], True)
+
+    def test_unreadable_compaction_record_still_reorients(self):
+        self.auto_compacted_without_session_start()
+        self.boundary("not an object")
+        out = self.ctx_of(self.run_hook("SessionStart", source="compact")[1])
+        self.assertIn('skill "mf:spinup"', out)
+        self.assertTrue(self.last_log("SessionStart")["gap"].startswith("error"))
+
+    def auto_compacted_without_session_start(self):
+        self.ctx(370_000)
+        self.dumped()
         self.assertEqual(self.precompact(), 0)
 
     def test_internal_error_reported_once(self):
