@@ -15,7 +15,9 @@ One script serves several hook events, dispatched on `hook_event_name`:
   through systemMessage (tier 2). These events also track the dump:
     - it starts with a Skill call for mf:dump (from the hook input) or a typed /mf:dump;
     - it ends at the reply holding a MARKER line, else at the last reply of its turn (Stop)
-      or after DONE_AFTER_CALLS further tool calls.
+      or after DONE_AFTER_CALLS further tool calls (finish_dump says which count as fresh).
+  When the request reached Claude mid-turn (after a tool call, or with a prompt), the turn end
+  right after the dump is blocked once (resume_text), to carry on with the interrupted work.
 - StopFailure (invalid_request). Note that requests are failing because of a hold.
 - PreCompact with trigger auto: Claude Code's background precompute of the summary, or the
   full compaction. Claude Code keeps the last reply before that moment, and everything after
@@ -636,16 +638,24 @@ def note_dump_events(inp: dict, event: str, st: dict) -> None:
     if event == "UserPromptSubmit" and first and first[0] == f"/{SPINUP_SKILL}":
         st.pop("spinup_pending", None)
     if started:
+        asked = st.pop("asked_in", None)  # where this hook's request reached Claude, if it asked
+        st.pop("dump_asked", None)  # a restarted dump keeps nothing of the one it replaces
+        if event == "UserPromptSubmit":
+            asked = None  # a typed /mf:dump: the user drives, and its turn is the dump
         st.update(
             dump_started_at=time.time(),
             dump_calls=0,
             dump_from=newest_uuid(inp.get("transcript_path") or ""),
             dump_typed=event == "UserPromptSubmit",  # a typed /mf:dump's turn is the dump
         )
+        if asked:
+            st["dump_asked"] = asked
         st.pop("dump_done_ctx", None)
         st.pop("want", None)  # the request is being answered
     elif event == "PostToolUse" and "dump_started_at" in st:
         st["dump_calls"] = st.get("dump_calls", 0) + 1
+    elif event == "UserPromptSubmit":
+        st.pop("dump_asked", None)  # a new prompt (after Esc, say): the user has taken over
 
 
 def finish_dump(inp: dict, event: str, st: dict, ctx: int | None, th: dict) -> str | None:
@@ -655,7 +665,8 @@ def finish_dump(inp: dict, event: str, st: dict, ctx: int | None, th: dict) -> s
     /mf:dump ends at the last reply of its turn, its turn being the dump. A dump Claude started itself
     (Skill call) that ends its turn, or runs DONE_AFTER_CALLS tool calls, without a marker counts as
     finished with no known end, since task work may follow it in the same turn: it stops the requests
-    but never counts as fresh.
+    but never counts as fresh. A dump this hook asked for mid-turn leaves `resume_due` when it
+    finishes, however it ends, so a turn ending right after it is blocked to carry on (resume_text).
     """
     if "dump_started_at" not in st:
         return None
@@ -672,9 +683,29 @@ def finish_dump(inp: dict, event: str, st: dict, ctx: int | None, th: dict) -> s
             return None
     st["dump_done_ctx"] = ctx if ctx is not None else th["compact_at"]
     st["dump_end"] = {"uuid": (end or {}).get("uuid"), "how": how}
-    for k in ("dump_started_at", "dump_calls", "dump_from", "dump_typed"):
+    if st.get("dump_asked") == "turn":
+        st["resume_due"] = True
+    for k in ("dump_started_at", "dump_calls", "dump_from", "dump_typed", "dump_asked"):
         st.pop(k, None)
     return how
+
+
+def resume_text(inp: dict, event: str, st: dict) -> str | None:
+    """The reason to block a turn end right after a dump this hook asked for mid-turn, or None.
+
+    A request that reached Claude after a tool call or with a prompt interrupted work; the dump's report
+    reads like the end of the turn, so without this the session idles until the user comes back. Asked
+    once: Claude Code marks the next Stop of a continued turn stop_hook_active. Any other tool call or
+    prompt after a marked dump means the work went on by itself; after an unmarked one the hook cannot
+    see where the dump ended, so the turn end gets the block anyway, at the cost of one short reply when
+    the work was already done. A marker is never asked for here: written after the turn's other work,
+    it would vouch for that work as dumped.
+    """
+    if event != "Stop":
+        st.pop("resume_due", None)
+        return None
+    due = st.pop("resume_due", None)
+    return RESUME if due and not inp.get("stop_hook_active") else None
 
 
 def cover_span(th: dict) -> int:
@@ -746,6 +777,14 @@ SPINUP = (
     "refused until mf:spinup has been invoked."
 )
 
+CARRY_ON = (
+    "Carry on with what was in progress before the dump: the task's next step, or the user's latest "
+    "request if that was what was pending. End the turn only if nothing is left or the next step needs "
+    "the user."
+)
+
+RESUME = f"[compact-gate] This turn is ending after a dump this hook asked for while work was under way. {CARRY_ON}"
+
 REORIENT = (
     "[compact-gate] The conversation was just compacted automatically. Its summary was written right after "
     "mf:dump saved this session's state to project memory, so memory covers everything the summary covers. "
@@ -778,6 +817,8 @@ CYCLE_KEYS = (
     "want",
     "topups",
     "held_from",
+    "asked_in",
+    "resume_due",
 )
 
 
@@ -815,6 +856,7 @@ def on_activity(inp: dict, event: str) -> tuple[int, dict | None, str]:
     th = thresholds(model, requested)
     if how := finish_dump(inp, event, st, ctx, th):
         log(event, sid, ctx=ctx, action="dump-done", end=how)
+    resume = resume_text(inp, event, st)
     if ctx is None:
         save_state(sid, st)
         return 0, None, ""
@@ -826,6 +868,7 @@ def on_activity(inp: dict, event: str) -> tuple[int, dict | None, str]:
             if not inp.get("stop_hook_active"):
                 out = {"decision": "block", "reason": nudge_text(ctx, want)}
                 st["nudges"] = st.get("nudges", 0) + 1
+                st["asked_in"] = "stop"  # Claude was ending its turn: after the dump it may end it
                 log(event, sid, ctx=ctx, action="stop-nudge")
             else:  # Claude ignored the request at a turn end: tell the user, if compaction is really held
                 last = st.get("reminded_ctx")
@@ -840,6 +883,7 @@ def on_activity(inp: dict, event: str) -> tuple[int, dict | None, str]:
                 st["nudges"] = st.get("nudges", 0) + 1
                 st["calls"] = 0
                 out = {"hookSpecificOutput": {"hookEventName": event, "additionalContext": nudge_text(ctx, want)}}
+                st["asked_in"] = "turn"  # mid-task, or with a prompt: after the dump, the work goes on
                 log(event, sid, ctx=ctx, action="nudge", n=st["nudges"], want=want)
             last = st.get("reminded_ctx")
             due = last is None or ctx - last >= REMIND_EVERY
@@ -848,7 +892,10 @@ def on_activity(inp: dict, event: str) -> tuple[int, dict | None, str]:
                 out["systemMessage"] = REMINDER
                 st["reminded_ctx"] = ctx
                 log(event, sid, ctx=ctx, action="remind")
-    # a dump under way, or nothing asked: no nudging and no blocking
+    # a dump under way, or nothing asked: no nudging, and a block only to carry on after a dump
+    if out is None and resume:
+        out = {"decision": "block", "reason": resume}
+        log(event, sid, ctx=ctx, action="stop-resume")
     if event != "Stop" and (note := version_notice(inp.get("transcript_path") or "")):
         out = out or {}
         out["systemMessage"] = f"{out['systemMessage']}\n{note}" if out.get("systemMessage") else note

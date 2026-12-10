@@ -3,6 +3,29 @@
 All notable changes to the `cg` (compactgate) plugin are documented here.
 This project adheres to [Semantic Versioning](https://semver.org/).
 
+## 0.3.0 — 2026-12-10
+
+The turn no longer ends with a dump the gate asked for in the middle of a task.
+
+- **Carry on after the dump.** A request that reached Claude after a tool call,
+  or together with a prompt, interrupted work, but the dump's report reads like
+  the end of the turn: twice on 2026-12-10 the session stopped there and sat
+  idle until the user came back. The turn end right after such a dump is now
+  blocked once, with a reason that asks Claude to carry on with what was in
+  progress, or with the user's pending request, and to end the turn only when
+  nothing is left or the next step needs the user. Claude Code marks the next
+  turn end of a continued turn, so the block never repeats.
+- **No late marker.** The block never asks for a forgotten completion marker:
+  written after the turn's other work, it would vouch for that work as dumped.
+  A dump that ended without it stays as 0.2.0 has it, never fresh, so the next
+  attempt asks for a top-up.
+- **Left alone:** a dump the gate asked for as the turn was ending, a typed
+  `/mf:dump` (also one that answers the gate's request), a dump Claude takes on
+  its own, and a dump interrupted by a new prompt.
+
+Existing installs need no action; a session started before the update keeps
+the hook it loaded until it is restarted.
+
 ## 0.2.0 — 2026-12-10
 
 The dump now comes right before what the compaction summary covers. Until now a

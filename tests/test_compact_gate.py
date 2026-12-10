@@ -251,7 +251,9 @@ class Gate(unittest.TestCase):
         self.tool()
         self.dump_call()
         self.ctx(330_000)
-        self.assertIsNone(self.run_hook("Stop", stop_hook_active=False)[1])  # no block: the dump ran
+        out = self.run_hook("Stop", stop_hook_active=False)[1]  # asked mid-turn: the turn goes on
+        self.assertIn("Carry on with what was in progress", out["reason"])
+        self.assertIsNone(self.run_hook("Stop", stop_hook_active=True)[1])
         self.ctx(370_000)
         self.assertEqual(self.precompact(), 2)  # no marker: its turn may hold task work after the dump
         self.assertIn("short top-up", self.ctx_of(self.tool()[1]))
@@ -615,6 +617,110 @@ class Gate(unittest.TestCase):
         self.text("Reading the next file.", msg_id="r9")  # a compaction retried on every request
         self.assertEqual(self.precompact(), 2)
         self.assertIn("short top-up", self.ctx_of(self.tool()[1]))
+
+    def test_a_dump_asked_mid_turn_does_not_end_the_turn(self):
+        def after_a_tool_call():
+            self.ctx(320_000)
+            self.tool()  # the request arrives in the middle of a task
+
+        def with_a_prompt():
+            self.ctx(320_000)
+            self.run_hook("UserPromptSubmit", prompt="and the figures?")  # the request rides on the prompt
+
+        rows = (  # how the request arrived, whether the dump wrote its marker → the attempt's exit code
+            ("after a tool call, marked", after_a_tool_call, True, 0),
+            ("after a tool call, unmarked", after_a_tool_call, False, 2),  # no known end: never fresh
+            ("with a prompt, marked", with_a_prompt, True, 0),
+        )
+        for name, asked, marked, rc in rows:
+            with self.subTest(name):
+                self.restart()
+                asked()
+                self.dump_call()
+                self.text(MARKER if marked else "Memory updated.")
+                out = self.run_hook("Stop", stop_hook_active=False)[1]
+                self.assertEqual(out["decision"], "block")  # the turn goes on
+                self.assertIn("Carry on with what was in progress", out["reason"])
+                self.assertNotIn(MARKER, out["reason"])  # never a late marker: it would vouch for later work
+                self.assertIsNone(self.run_hook("Stop", stop_hook_active=True)[1])  # never twice in a row
+                self.assertEqual(self.precompact(), rc)
+
+    def test_a_late_marker_does_not_make_an_unmarked_dump_fresh(self):
+        self.ctx(320_000)
+        self.tool()
+        self.dump_call()
+        self.text("Memory updated.")  # no marker, and the task goes on in the same turn
+        self.result()
+        self.ctx(325_000)
+        self.run_hook("Stop", stop_hook_active=False)  # carry on
+        self.text(MARKER)  # written after the task work: it cannot vouch for it
+        self.run_hook("Stop", stop_hook_active=True)
+        self.assertEqual(self.precompact(), 2)
+
+    def test_resume_after_a_dump_that_finished_at_a_compaction_attempt(self):
+        self.ctx(320_000)
+        self.tool()
+        self.dumped()
+        self.assertEqual(self.precompact(), 0)  # the attempt finds the marker and lets the precompute run
+        self.assertIn("Carry on with what was in progress", self.run_hook("Stop", stop_hook_active=False)[1]["reason"])
+
+    def test_no_resume_when_the_dump_was_not_asked_mid_turn(self):
+        def at_a_turn_end():
+            self.ctx(330_000)
+            self.run_hook("Stop", stop_hook_active=False)  # the request comes as the turn ends
+            self.dumped()
+
+        def typed_after_a_request():
+            self.ctx(320_000)
+            self.tool()  # a request reached Claude mid-task ...
+            self.run_hook("UserPromptSubmit", prompt="/mf:dump")  # ... and the user typed the dump
+            self.text(MARKER)
+
+        def on_its_own():
+            self.ctx(200_000)  # nothing asked for: Claude dumps at a checkpoint of its own
+            self.dumped()
+
+        def typed_over_an_asked_dump():
+            self.ctx(320_000)
+            self.tool()
+            self.dump_call()  # the asked-for dump starts; the user presses Esc and types it instead
+            self.run_hook("UserPromptSubmit", prompt="/mf:dump")
+            self.text(MARKER)
+
+        def interrupted():
+            self.ctx(320_000)
+            self.tool()
+            self.dump_call()  # the asked-for dump starts, then the user presses Esc and asks something
+            self.run_hook("UserPromptSubmit", prompt="what's 2+2?")
+            self.text("4")
+
+        rows = (
+            ("asked at a turn end", at_a_turn_end),
+            ("typed after a request", typed_after_a_request),
+            ("typed over an asked-for dump", typed_over_an_asked_dump),
+            ("on its own", on_its_own),
+            ("interrupted by a new prompt", interrupted),
+        )
+        for name, setup in rows:
+            with self.subTest(name):
+                self.restart()
+                setup()
+                self.assertIsNone(self.run_hook("Stop", stop_hook_active=False)[1])
+
+    def test_no_second_block_in_a_turn_the_gate_already_continued(self):
+        self.ctx(330_000)
+        self.run_hook("Stop", stop_hook_active=False)  # the request comes as the turn ends: it goes on
+        for _ in range(8):
+            self.tool()  # in the continued turn the request comes again, after a tool call
+        self.dumped()
+        self.assertIsNone(self.run_hook("Stop", stop_hook_active=True)[1])
+
+    def test_work_after_the_marker_needs_no_resume(self):
+        self.ctx(320_000)
+        self.tool()
+        self.dumped()
+        self.tool()  # Claude carried on by itself
+        self.assertIsNone(self.run_hook("Stop", stop_hook_active=False)[1])
 
     def test_the_marker_not_the_turn_end_marks_the_dump_end(self):
         self.ctx(320_000)

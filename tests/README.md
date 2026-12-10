@@ -119,6 +119,12 @@ window: compaction at 367K, and the dump request at 317K. Covered:
   earlier marker); a typed `/mf:dump` without one ends at the end of its turn.
   A `Skill`-started dump that ends its turn, or runs 40 calls, without a marker
   counts as finished but never fresh;
+- **carrying on after the dump**: a dump asked for mid-turn (after a tool call
+  or with a prompt) has its turn end blocked once, also when it finished at a
+  compaction attempt; never twice in a row, never asking for a late marker (an
+  unmarked dump stays never fresh), and not after a request made at a turn end,
+  a typed `/mf:dump` (also one restarting an asked-for dump), Claude's own dump,
+  a new prompt, or work that went on after the marker;
 - **summary gap**: after a compaction, the log records how many messages its
   summary covered past the dump's end, and an unreadable compaction record
   still leaves the re-orientation in place;
