@@ -15,7 +15,8 @@ Write the current session's non-derivable state to the project's auto-memory dir
 3. **SOUL.md and the user-global AGENTS.md are sacred.** Propose edits, never apply silently, and only when the insight is genuinely general. The user-global AGENTS.md lives at `~/.mindfunnel/AGENTS.md` (reached via `~/.claude/CLAUDE.md`); the per-project `./AGENTS.md` is a small project-scoped stub owned by the project — don't treat them as the same file.
 4. **Convert every "today" / "tomorrow" to an absolute date** before writing. Run `date -I` if uncertain.
 5. **Append atomic assertions to the ledger, don't narrate them.** Claims, decisions, and learnings that carry a trust level and provenance go to `ledger.jsonl` (Step 5b); the narrative stays in Markdown. Never double-log one as the other — cross-reference.
-6. **Project state is memory here.** Claude Code's own memory guidance leaves out status and records of finished work. A dump saves them: where the work stands, results with their numbers, decisions with their reasons, next actions — also when the project's committed log records them in full, in which case memory carries the digest and points to the log. Everything that guidance would save is saved as well. Item 2 still holds, and the file format, the index and updating in place follow Claude Code as given.
+6. **A dump is a pause, not an ending.** When it interrupted a task, the task carries on after the report (Step 10).
+7. **Project state is memory here.** Claude Code's own memory guidance leaves out status and records of finished work. A dump saves them: where the work stands, results with their numbers, decisions with their reasons, next actions — also when the project's committed log records them in full, in which case memory carries the digest and points to the log. Everything that guidance would save is saved as well. Item 2 still holds, and the file format, the index and updating in place follow Claude Code as given.
 
 ## Instructions
 
@@ -167,7 +168,11 @@ Ledger (ledger.jsonl): +N entries | unchanged
 Proposed SOUL.md / AGENTS.md / USER.md edits: none | <one-line summary, pending approval>
 ```
 
-If nothing was worth logging, say "no new signal; memory is current" and do nothing.
+If nothing was worth logging, say "no new signal; memory is current" and write nothing; Step 10 still applies.
+
+### Step 10: Hand back to the work
+
+The report is not the end of the turn when the dump interrupted work. If a task was in progress — a hook asked for the dump in the middle of it (the `cg` plugin's compact-gate does, as context fills), or you took it at a checkpoint of a longer task — carry on with that task right after the report: its next step, or the user's pending request. When whatever asked for the dump also asked for a closing line (compact-gate's completion marker), write that line first. Otherwise — the dump was the whole request ("log everything"; any `/mf:dump` the user typed, even in the middle of a task: they will pick the work up), or nothing else is pending — the report is the whole answer: end the turn there.
 
 ## Examples
 
@@ -233,7 +238,7 @@ If nothing was worth logging, say "no new signal; memory is current" and do noth
 
 **Cause:** The empty-dump guard is being skipped.
 
-**Solution:** Skip the dump when the conversation contains only tool noise / small Q&A. Say "no new signal; memory is current" and do nothing. Memory is not a commit log.
+**Solution:** Skip the dump when the conversation contains only tool noise / small Q&A. Say "no new signal; memory is current" and write nothing (Step 10 still applies). Memory is not a commit log.
 
 ### Error: Proposed a SOUL.md / AGENTS.md / USER.md edit that was rejected
 

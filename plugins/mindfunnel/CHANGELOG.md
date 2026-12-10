@@ -3,6 +3,24 @@
 All notable changes to the `mf` (mindfunnel) plugin are documented here.
 This project adheres to [Semantic Versioning](https://semver.org/).
 
+## 0.10.0 — 2026-12-10
+
+`/mf:dump` hands back to the work, as `/mf:spinup` has since 0.9.0.
+
+- **A dump is a pause, not an ending.** A dump that interrupted a task (a hook
+  asked for it mid-task, as the `cg` plugin's compact-gate does when context
+  fills, or Claude took it at a checkpoint of a longer task) now carries on with
+  that task right after its report, writing first any closing line the request
+  asked for. Its report used to read as the end of the turn: twice on
+  2026-12-10 a session stopped there and sat idle until the user came back. A
+  dump that was the whole request still ends with its report, and so does any
+  `/mf:dump` the user typed, even mid-task: `cg` takes a typed dump's turn as the
+  dump, so work done later in that turn would count as saved.
+
+`cg` 0.3.0 adds the deterministic half for its own requests: it blocks, once,
+the turn end that follows a dump it asked for mid-task. No action is needed on
+existing installs.
+
 ## 0.9.5 — 2026-12-10
 
 The `USER.md` template's **Datasets** example follows the live baseline again,
