@@ -172,7 +172,7 @@ If nothing was worth logging, say "no new signal; memory is current" and write n
 
 ### Step 10: Hand back to the work
 
-The report is not the end of the turn when the dump interrupted work. If a task was in progress — a hook asked for the dump in the middle of it (the `cg` plugin's compact-gate does, as context fills), or you took it at a checkpoint of a longer task — carry on with that task right after the report: its next step, or the user's pending request. When whatever asked for the dump also asked for a closing line (compact-gate's completion marker), write that line first. Otherwise — the dump was the whole request ("log everything"; any `/mf:dump` the user typed, even in the middle of a task: they will pick the work up), or nothing else is pending — the report is the whole answer: end the turn there.
+The report is not the end of the turn when the dump interrupted work. If a task was in progress — a hook asked for the dump in the middle of it (the `cg` plugin's compact-gate does, as context fills), or you took it at a checkpoint of a longer task — carry on with that task right after the report: its next step, or the user's pending request. When whatever asked for the dump also asked to be told when it has finished (compact-gate asks for a command to be run), do exactly that first. Otherwise — the dump was the whole request ("log everything"; any `/mf:dump` the user typed, even in the middle of a task: they will pick the work up), or nothing else is pending — the report is the whole answer: end the turn there.
 
 ## Examples
 

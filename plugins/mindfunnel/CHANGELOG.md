@@ -3,6 +3,13 @@
 All notable changes to the `mf` (mindfunnel) plugin are documented here.
 This project adheres to [Semantic Versioning](https://semver.org/).
 
+## 0.10.1 — 2026-12-11
+
+`/mf:dump`'s last step no longer speaks of a closing _line_: when whatever asked
+for the dump also asked to be told when it has finished, Claude does exactly what
+was asked. `cg` 0.3.1 asks for a command, because a line of text in the middle of
+a turn may never reach its hook. No action is needed on existing installs.
+
 ## 0.10.0 — 2026-12-10
 
 `/mf:dump` hands back to the work, as `/mf:spinup` has since 0.9.0.
