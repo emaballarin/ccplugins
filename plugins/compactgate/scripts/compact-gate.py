@@ -64,6 +64,7 @@ One script serves several hook events, dispatched on `hook_event_name`:
   lock Claude out.
 The user reminder (tier 2) appears once Claude has ignored a request during a hold, then again
 every REMIND_EVERY tokens of growth; reminders are shown to the user and cost no model context.
+None appears while a precompute waits: there is room until its wait ends.
 
 Left alone: subagents (agent_id), agent-team teammates and headless runs (an ancestor
 claude process started with --agent-id/--team-name, or with -p/--print), sessions
@@ -1029,6 +1030,8 @@ def on_activity(inp: dict, event: str) -> tuple[int, dict | None, str]:
     arm_if_due(st, ctx, th)
     out: dict[str, object] | None = None
     want = st.get("want")
+    # The user's reminder is for a compaction on hold; a precompute that waits (wait_for_dump) still has room.
+    remindable = st.get("held") and "attempt" not in st
     if want and "dump_started_at" not in st:
         if event == "Stop":
             if not inp.get("stop_hook_active"):
@@ -1039,7 +1042,7 @@ def on_activity(inp: dict, event: str) -> tuple[int, dict | None, str]:
                 log(event, sid, ctx=ctx, action="stop-nudge")
             else:  # Claude ignored the request at a turn end: tell the user, if compaction is really held
                 last = st.get("reminded_ctx")
-                if st.get("held") and (last is None or ctx - last >= REMIND_EVERY):
+                if remindable and (last is None or ctx - last >= REMIND_EVERY):
                     out = {"systemMessage": REMINDER}
                     st["reminded_ctx"] = ctx
                     log(event, sid, ctx=ctx, action="stop-remind")
@@ -1058,7 +1061,7 @@ def on_activity(inp: dict, event: str) -> tuple[int, dict | None, str]:
                 log(event, sid, ctx=ctx, action="nudge-again", want=want)
             last = st.get("reminded_ctx")
             due = last is None or ctx - last >= REMIND_EVERY
-            if st.get("held") and st.get("nudges", 0) >= REMIND_AFTER_NUDGES and due:
+            if remindable and st.get("nudges", 0) >= REMIND_AFTER_NUDGES and due:
                 out = out or {}
                 out["systemMessage"] = REMINDER
                 st["reminded_ctx"] = ctx
@@ -1234,6 +1237,8 @@ def on_precompact(inp: dict) -> tuple[int, dict | None, str]:
     attempt = f"{os.getpid()}-{time.time():.3f}"
     if waits:
         st["attempt"] = {"id": attempt}
+    else:  # no attempt comes while one waits: one still noted is from a hook that died without answering
+        st.pop("attempt", None)
     save_state(sid, st)
     stale = "stale" if status == "done" else status
     # "hold-until-full": top-ups spent, wait for the full compaction

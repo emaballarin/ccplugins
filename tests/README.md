@@ -152,7 +152,8 @@ and the dump request at 317K. Covered:
   unknown size; after requests failed during a hold. Tool results since the last
   reply count, but images and duplicated results do not count as bytes;
 - **the user reminder**: only after an ignored request while held, then every
-  25K tokens, and never claiming a hold that is not there;
+  25K tokens, and never claiming a hold that is not there, nor while a
+  precompute waits;
 - **spinup**: after a covered compaction (automatic, or `/mf:dump` then
   `/compact`), other tool calls are refused until `/mf:spinup` runs, at most
   twice. Nothing happens after an undumped or stale-dump `/compact`;

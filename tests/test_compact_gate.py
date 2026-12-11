@@ -911,6 +911,28 @@ class Gate(unittest.TestCase):
         self.run_hook("UserPromptSubmit", prompt=note, prompt_id="turn-1")
         self.assertIn("Carry on", self.stop("Dump done.", prompt_id="turn-1")["reason"])
 
+    def test_no_user_reminder_while_a_precompute_waits(self):
+        self.ctx(325_000)
+        with self.waiting() as p:
+            outs = [self.tool()[1] for _ in range(8)]  # requests 1, 2 and 3: ignored, or not taken up yet
+            outs.append(self.stop("Done.", active=True))
+            self.assertEqual(sum("mf:dump" in self.ctx_of(o) for o in outs if o and "hookSpecificOutput" in o), 3)
+            self.assertFalse([o for o in outs if o and "systemMessage" in o])  # there is room: nothing for the user yet
+            self.ctx(358_000)
+            self.assertEqual(p.wait(5), 2)
+        outs = [self.tool()[1] for _ in range(3)]  # the full compaction is held now
+        self.assertTrue(any(SEQ in str(o.get("systemMessage")) for o in outs if o))
+
+    def test_a_wait_that_died_does_not_silence_the_reminder(self):
+        self.ctx(325_000)
+        with self.waiting():
+            self.tool()
+        self.assertIn("attempt", self.state())  # killed without an answer
+        self.ctx(368_000)
+        self.assertEqual(self.precompact(), 2)  # the full compaction, held
+        outs = [self.tool()[1] for _ in range(6)]
+        self.assertTrue(any(SEQ in str(o.get("systemMessage")) for o in outs if o))
+
     def test_waiting_asks_for_a_top_up_when_an_earlier_dump_went_stale(self):
         self.ctx(310_000)
         self.dumped()

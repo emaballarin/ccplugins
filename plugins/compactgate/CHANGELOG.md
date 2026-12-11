@@ -3,6 +3,18 @@
 All notable changes to the `cg` (compactgate) plugin are documented here.
 This project adheres to [Semantic Versioning](https://semver.org/).
 
+## 0.4.1 — 2026-12-11
+
+- **No reminder while a precompute waits.** The message "Auto-compaction is on
+  hold until project memory is dumped. Run these one at a time…" appeared once
+  Claude had let the request pass a few tool calls, also while a precompute was
+  waiting for its dump, with ~100K tokens of room left: on 2026-12-11, in the
+  very reply in which Claude started the dump. It now appears only when the
+  compaction is really held: after the wait has ended without a dump, as before,
+  also when the waiting hook was killed before it could answer.
+
+Existing installs need no action; restart running sessions to load it.
+
 ## 0.4.0 — 2026-12-11
 
 The dump now comes at the moment a background precompute starts, and the fast
