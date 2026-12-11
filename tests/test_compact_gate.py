@@ -167,7 +167,8 @@ class Gate(unittest.TestCase):
         self.ctx(318_000)
         out = self.tool()[1]
         self.assertIn('skill "mf:dump"', self.ctx_of(out))
-        self.assertIn(MARKER, self.ctx_of(out))
+        self.assertIn(f'run `echo "{MARKER}"` with the Bash tool', self.ctx_of(out))  # what the hook listens for
+        self.assertIn("without Bash, end your turn right after the dump", self.ctx_of(out))  # no work before the marker
         self.assertNotIn("systemMessage", out)
         outs = [self.tool()[1] for _ in range(8)]
         self.assertEqual([o is not None for o in outs], [False] * 7 + [True])
@@ -237,14 +238,18 @@ class Gate(unittest.TestCase):
         self.assertEqual(self.precompact(), 2)  # running: still held
         for _ in range(5):
             self.assertIsNone(self.tool()[1])  # no nudges while it runs
-        self.text(f"Memory updated.\n{MARKER}\n")
+        self.signal()
         self.assertEqual(self.precompact(), 0)
         out = self.run_hook("SessionStart", source="compact")[1]
         self.assertIn('skill "mf:spinup"', self.ctx_of(out))  # the real skill, not a paraphrase
         self.assertIn("carry on with the task that was in progress", self.ctx_of(out))
         self.assertNotIn("Stop", self.ctx_of(out))  # spinup has no forced stop left to skip
         self.assertNotIn("WITHOUT", self.ctx_of(out))
-        self.assertEqual(self.state(), {"post_compact": True, "spinup_pending": 2})
+        self.assertEqual(
+            {k: self.state()[k] for k in ("post_compact", "spinup_pending")},
+            {"post_compact": True, "spinup_pending": 2},
+        )
+        self.assertNotIn("armed_at", self.state())  # a new cycle
 
     def test_dump_finished_by_turn_end(self):
         self.ctx(320_000)
@@ -279,7 +284,7 @@ class Gate(unittest.TestCase):
 
     def test_marker_before_dump_start_does_not_count(self):
         self.ctx(320_000)
-        self.text(MARKER, t=time.time() - 60)
+        self.signal()
         self.dump_call()
         self.ctx(370_000)
         self.assertEqual(self.precompact(), 2)
@@ -287,7 +292,7 @@ class Gate(unittest.TestCase):
     def test_marker_inside_a_sentence_does_not_count(self):
         self.ctx(320_000)
         self.dump_call()
-        self.text(f"When finished I will write '{MARKER}' on its own line.")
+        self.stop(f"When finished I will write '{MARKER}' on its own line.")
         self.ctx(370_000)
         self.assertEqual(self.precompact(), 2)
 
@@ -458,10 +463,9 @@ class Gate(unittest.TestCase):
         self.write_settings({"autoCompactWindow": 900000})  # compaction 867K; precompute ~704K
         self.ctx(704_000)
         self.assertEqual(self.precompact(), 2)  # precompute held: first hold 704K
-        self.dump_call()
-        self.text(MARKER)
+        self.dumped()
         self.ctx(710_000)
-        self.tool()  # the next hook call notices the finished dump at 710K
+        self.tool()  # the work goes on
         self.ctx(867_000)
         self.assertEqual(self.precompact(), 2)  # replies since the dump: not fresh, though within the 245K span
 
@@ -519,7 +523,7 @@ class Gate(unittest.TestCase):
     def test_marker_in_backticks_counts(self):
         self.ctx(320_000)
         self.dump_call()
-        self.text(f"`{MARKER}`")
+        self.stop(f"`{MARKER}`")
         self.ctx(370_000)
         self.assertEqual(self.precompact(), 0)
 
@@ -539,10 +543,39 @@ class Gate(unittest.TestCase):
     def result(self):
         return self.user([{"type": "tool_result", "tool_use_id": "toolu_1", "content": "ok"}])
 
-    def dumped(self, msg_id=None):
-        """A dump answered by its marker reply; returns that reply's uuid."""
+    def signal(self, command=f'echo "{MARKER}"'):
+        """The Bash call that reports a dump's end. Its entries reach the transcript only after the hooks ran."""
+        call = f"toolu_{uuid.uuid4().hex[:8]}"
+        inp = {"tool_name": "Bash", "tool_input": {"command": command}, "tool_use_id": call}
+        self.run_hook("PreToolUse", **inp)
+        out = self.run_hook("PostToolUse", **inp)[1]
+        reply = self.text("Memory saved.", msg_id=call)
+        self.add({
+            "type": "assistant",
+            "uuid": str(uuid.uuid4()),
+            "message": {"id": call, "model": OPUS, "content": [{"type": "tool_use", "id": call, "name": "Bash"}]},
+        })
+        self.user([{"type": "tool_result", "tool_use_id": call, "content": MARKER}])
+        return out, reply
+
+    def dumped(self):
+        """A dump that reported its end; returns the uuid of the reply that did."""
         self.dump_call()
-        return self.text(MARKER, msg_id=msg_id)
+        return self.signal()[1]
+
+    def stop(self, text, active=False, **extra):
+        """A turn end: the hook is handed the final reply, which reaches the transcript only afterwards."""
+        out = self.run_hook("Stop", stop_hook_active=active, last_assistant_message=text, **extra)[1]
+        self.text(text)
+        return out
+
+    def worked(self, tokens, **kw):
+        """A prompt and a reply that calls a tool: work the summary would cover."""
+        self.run_hook("UserPromptSubmit", prompt="go on")
+        self.user()
+        self.ctx(tokens, **kw)
+        self.run_hook("PreToolUse", tool_name="Read", tool_input={"file_path": "/x"})
+        self.tool()
 
     def restart(self):
         self.tp.write_text("")
@@ -552,64 +585,208 @@ class Gate(unittest.TestCase):
         lines = (self.home / ".claude" / "compact-gate" / "log").read_text().splitlines()
         return [r for r in map(json.loads, lines) if r["event"] == event][-1]
 
+    def test_marker_in_the_final_reply_counts_before_it_reaches_the_transcript(self):
+        self.ctx(370_000)
+        self.assertEqual(self.precompact(), 2)
+        self.tool()  # the request arrives mid-task
+        self.dump_call()
+        self.assertEqual(self.stop(f"Memory updated.\n\n{MARKER}")["decision"], "block")  # carry on
+        self.assertEqual(self.precompact(), 0)  # the continued turn's first request: compacted at once
+
+    def test_signal_ends_the_dump_mid_turn_and_hands_back(self):
+        self.ctx(370_000)
+        self.precompact()
+        self.tool()
+        self.dump_call()
+        self.assertIn("Carry on with what was in progress", self.ctx_of(self.signal()[0]))
+        self.assertEqual(self.precompact(), 0)  # the very next request compacts, mid-turn
+
+    def test_no_block_while_something_will_wake_the_session(self):
+        task = {"id": "b1", "type": "shell", "status": "running"}
+        rows = {
+            "a running job": ({"background_tasks": [task]}, False),
+            "a scheduled wake-up": ({"session_crons": [{"id": "c1"}]}, False),
+            "a finished job": ({"background_tasks": [{**task, "status": "completed"}]}, True),
+        }
+        for name, (extra, blocked) in rows.items():
+            with self.subTest(name):
+                self.restart()
+                self.ctx(320_000)
+                self.tool()
+                self.dumped()
+                self.assertEqual(self.stop("Waiting for the runs.", **extra) is not None, blocked)
+
     def test_work_after_the_dump_asks_for_a_top_up(self):
         self.ctx(320_000)
         self.tool()  # the early request
         self.dumped()
-        self.user()  # the next prompt ...
-        self.ctx(330_000)  # ... and its reply: a summary written now would cover both
+        self.worked(330_000)  # the next prompt and its reply: a summary written now would cover both
         self.assertEqual(self.precompact(), 2)
         self.assertIn("short top-up", self.ctx_of(self.tool()[1]))
         self.dumped()
         self.assertEqual(self.precompact(), 0)
         self.assertEqual(self.state().get("last_trigger"), "auto")
 
-    def test_what_the_kept_last_reply_lets_through(self):
-        rows = {  # what follows the marker reply ("m1") → the attempt's exit code
-            "a new prompt": (["prompt"], 0),  # it follows the last reply: kept word for word
-            "a tool call in the marker's own reply": (["same reply", "result"], 0),
-            "a tool result, then another reply": (["result", "reply"], 2),  # the result would be summarised
+    def test_what_may_follow_the_dump_and_still_be_fresh(self):
+        prompt = lambda: self.run_hook("UserPromptSubmit", prompt="go on")  # also a peer's report
+        call = lambda: self.run_hook("PreToolUse", tool_name="Read", tool_input={"file_path": "/x"})
+        reply = lambda: self.stop("Nothing is left to do.", active=True)
+        ends = {
+            "signal": self.dumped,
+            "final marker": lambda: (self.dump_call(), self.stop(MARKER)),
+            "typed": lambda: (self.run_hook("UserPromptSubmit", prompt="/mf:dump"), self.stop("Memory updated.")),
         }
-        steps = {
-            "prompt": self.user,
-            "result": self.result,
-            "same reply": lambda: self.text("calling a tool", msg_id="m1"),
-            "reply": lambda: self.ctx(325_000, msg_id="m2"),
+        rows = {  # what came after the dump's end -> the attempt's exit code
+            "nothing": ((), 0),
+            "a prompt, not yet answered": ((prompt,), 0),  # it follows the last reply: kept word for word
+            "one closing reply": ((reply,), 0),  # it is the last reply: kept
+            "one closing reply, then a prompt": ((reply, prompt), 0),
+            "a tool call": ((call,), 2),  # its result would be summarised
+            "a prompt and its answer": ((prompt, reply), 2),  # the prompt would be
+            "two replies": ((reply, reply), 2),  # the first would be
+            "two prompts": ((prompt, prompt), 2),  # an interrupted answer may lie between them
+            "a closing reply, a prompt and its answer": ((reply, prompt, reply), 2),
         }
-        for name, (after, rc) in rows.items():
-            with self.subTest(name):
-                self.restart()
-                self.ctx(320_000, msg_id="m0")
-                self.dumped(msg_id="m1")
-                for step in after:
-                    steps[step]()
-                self.assertEqual(self.precompact(), rc)
+        for end, finish in ends.items():
+            for name, (after, rc) in rows.items():
+                with self.subTest(end=end, after=name):
+                    self.restart()
+                    self.ctx(320_000)
+                    finish()
+                    for step in after:
+                        step()
+                    self.assertEqual(self.precompact(), rc)
 
-    def test_input_that_is_not_a_plain_prompt_still_counts_as_work(self):
-        peer = {"isMeta": True, "origin": {"kind": "peer"}}  # another session's message, e.g. a subagent's report
+    def test_another_prompt_in_a_typed_dumps_turn_leaves_its_end_unknown(self):
+        self.ctx(320_000)
+        self.run_hook("UserPromptSubmit", prompt="/mf:dump")
+        self.run_hook("UserPromptSubmit", prompt="also fix the bug")  # queued mid-turn, or typed after Esc
+        self.tool("Edit")
+        self.stop("Memory updated, and the bug is fixed.")
+        self.assertEqual(self.precompact(), 2)
+
+    def test_a_notification_in_a_typed_dumps_turn_leaves_its_end_unknown(self):
+        self.ctx(320_000)
+        self.run_hook("UserPromptSubmit", prompt="/mf:dump")
+        self.run_hook("UserPromptSubmit", prompt="<task-notification>\n<task-id>b1</task-id>\n</task-notification>")
+        self.stop("Memory updated. The background job found three more cases.")
+        self.assertEqual(self.precompact(), 2)
+
+    def test_a_typed_dump_with_more_in_the_prompt_leaves_its_end_unknown(self):
+        self.ctx(320_000)
+        self.run_hook("UserPromptSubmit", prompt="/mf:dump then fix the bug")
+        self.tool("Edit")
+        self.stop("Memory updated, and the bug is fixed.")
+        self.assertEqual(self.precompact(), 2)
+
+    def test_signal_command_forms(self):
         rows = {
-            "another session's message": {"type": "user", **peer, "message": {"content": "Another Claude session…"}},
-            "a prompt queued mid-turn": {"type": "attachment", "attachment": {"type": "queued_command"}},
+            f"echo {MARKER}": 0,
+            f"python3 save.py && echo '{MARKER}'": 0,  # after the last memory write, in the same call
+            f'grep "{MARKER}" log': 2,
+            f'echo "{MARKER}" && rm notes.md': 2,  # more work after it
+            f"echo 'not yet: {MARKER}'": 2,
         }
-        for name, entry in rows.items():
-            with self.subTest(name):
+        for command, rc in rows.items():
+            with self.subTest(command):
                 self.restart()
                 self.ctx(320_000)
-                self.dumped()
-                self.add({**entry, "uuid": str(uuid.uuid4()), "isSidechain": False, "timestamp": iso(time.time())})
-                self.ctx(330_000)  # the reply to it: the summary would cover what arrived
-                self.assertEqual(self.precompact(), 2)
+                self.dump_call()
+                self.signal(command)
+                self.assertEqual(self.precompact(), rc)
+
+    def test_only_a_bash_call_is_a_signal(self):
+        self.ctx(320_000)
+        self.dump_call()
+        self.run_hook("PostToolUse", tool_name="Monitor", tool_input={"command": f'echo "{MARKER}"'})
+        self.assertEqual(self.precompact(), 2)
+
+    def test_a_signal_without_a_dump_is_answered_at_once_and_does_not_count(self):
+        self.ctx(330_000)
+        self.dumped()
+        self.worked(370_000)
+        self.precompact()  # stale: asks for a top-up
+        self.assertIn("short top-up", self.ctx_of(self.tool()[1]))
+        out = self.signal()[0]  # "nothing new": the command alone, without the skill
+        self.assertIn('skill "mf:dump"', self.ctx_of(out))
+        self.assertEqual(self.precompact(), 2)
+
+    def test_a_signal_without_a_dump_changes_nothing_else(self):
+        self.ctx(330_000)
+        self.assertIn("mf:dump", self.stop("Done.")["reason"])  # asked as the turn was ending: it may end after it
+        self.signal()
+        self.dump_call()
+        self.assertIsNone(self.signal()[0])
+        self.restart()
+        self.ctx(370_000)
+        self.precompact()
+        self.tool()
+        self.assertNotIn("systemMessage", self.signal()[0])  # the request again, not yet the user's reminder
+
+    def test_a_notification_is_not_an_ignored_request(self):
+        self.ctx(370_000)
+        self.precompact()
+        self.assertIn("mf:dump", self.ctx_of(self.tool()[1]))
+        note = "<task-notification>\n<task-id>b1</task-id>\n</task-notification>"
+        self.assertIsNone(self.run_hook("UserPromptSubmit", prompt=note)[1])  # no repeat, no user's reminder
+        self.assertIn("mf:dump", self.ctx_of(self.run_hook("UserPromptSubmit", prompt="go on")[1]))
+
+    def test_a_request_at_a_turn_end_during_a_hold_is_not_taken_for_a_mid_turn_one(self):
+        for first_call in (self.signal, self.tool):  # the command without a dump, or a look around first
+            with self.subTest(first_call.__name__):
+                self.restart()
+                self.ctx(370_000)
+                self.precompact()
+                self.assertIn("mf:dump", self.stop("Done.")["reason"])
+                out = first_call()
+                self.assertNotIn("systemMessage", (out[0] if first_call == self.signal else out[1]) or {})
+                self.dump_call()
+                self.assertIsNone(self.signal()[0])
+
+    def test_a_notification_after_esc_does_not_restart_the_work(self):
+        note = "<task-notification>\n<task-id>b1</task-id>\n</task-notification>"
+        # After Esc (which fires no Stop) the notification starts a turn of its own, with its own prompt_id.
+        for signalled, turn in ((False, "turn-2"), (True, "turn-2"), (False, "turn-1"), (True, "turn-1")):
+            with self.subTest(signalled=signalled, turn=turn):
+                self.restart()
+                self.ctx(330_000)
+                self.tool(prompt_id="turn-1")  # asked mid-turn
+                self.run_hook("PostToolUse", tool_name="Skill", tool_input={"skill": "mf:dump"}, prompt_id="turn-1")
+                if signalled:
+                    self.signal()
+                self.run_hook("UserPromptSubmit", prompt=note, prompt_id=turn)
+                blocked = self.stop("The job has finished.", prompt_id=turn)
+                self.assertEqual(blocked is not None, turn == "turn-1")
+
+    def test_a_prompt_the_user_did_not_write_keeps_the_hand_back(self):
+        automatic = (
+            "<task-notification>\n<task-id>b1</task-id>\n</task-notification>",
+            '<agent-message from="a1">\nDone.\n</agent-message>',
+            '<cross-session-message from="a1">\nDone.\n</cross-session-message>',
+            'Another Claude session sent a message:\n<agent-message from="a1">\nDone.\n</agent-message>',
+        )
+        for prompt in automatic:
+            for late in (False, True):
+                with self.subTest(prompt[:25], late=late):
+                    self.restart()
+                    self.ctx(330_000)
+                    self.tool()  # asked mid-turn
+                    self.dump_call()
+                    if not late:
+                        self.run_hook("UserPromptSubmit", prompt=prompt)
+                    self.assertIn("Dump recorded", self.ctx_of(self.signal()[0]))
+                    if late:
+                        self.run_hook("UserPromptSubmit", prompt=prompt)
+                    self.assertIn("Carry on", self.stop("Dump done.")["reason"])
 
     def test_full_compaction_found_by_its_retries_when_the_window_is_smaller(self):
         self.ctx(240_000)  # the hook believes 400K (compaction at 367K); Claude Code compacts far earlier
         self.precompact()
         self.dumped()
-        self.user()
-        self.ctx(245_000)
+        self.worked(245_000)
         self.precompact()  # stale: the one top-up
         self.dumped()
-        self.user()
-        self.ctx(250_000)
+        self.worked(250_000)
         self.assertEqual(self.precompact(), 2)  # stale again, far below 367K: taken for a precompute
         self.assertIsNone(self.tool()[1])
         self.result()
@@ -637,31 +814,27 @@ class Gate(unittest.TestCase):
                 self.restart()
                 asked()
                 self.dump_call()
-                self.text(MARKER if marked else "Memory updated.")
-                out = self.run_hook("Stop", stop_hook_active=False)[1]
+                out = self.stop(MARKER if marked else "Memory updated.")
                 self.assertEqual(out["decision"], "block")  # the turn goes on
                 self.assertIn("Carry on with what was in progress", out["reason"])
                 self.assertNotIn(MARKER, out["reason"])  # never a late marker: it would vouch for later work
-                self.assertIsNone(self.run_hook("Stop", stop_hook_active=True)[1])  # never twice in a row
+                self.assertIsNone(self.stop("Nothing is left to do.", active=True))  # never twice in a row
                 self.assertEqual(self.precompact(), rc)
 
     def test_a_late_marker_does_not_make_an_unmarked_dump_fresh(self):
         self.ctx(320_000)
         self.tool()
         self.dump_call()
-        self.text("Memory updated.")  # no marker, and the task goes on in the same turn
-        self.result()
-        self.ctx(325_000)
-        self.run_hook("Stop", stop_hook_active=False)  # carry on
-        self.text(MARKER)  # written after the task work: it cannot vouch for it
-        self.run_hook("Stop", stop_hook_active=True)
+        self.tool()  # no signal, and the task goes on in the same turn
+        self.stop("Memory updated, and the figures are done.")  # carry on
+        self.stop(MARKER, active=True)  # written after the task work: it cannot vouch for it
         self.assertEqual(self.precompact(), 2)
 
-    def test_resume_after_a_dump_that_finished_at_a_compaction_attempt(self):
+    def test_resume_survives_a_compaction_attempt_after_the_dump(self):
         self.ctx(320_000)
         self.tool()
         self.dumped()
-        self.assertEqual(self.precompact(), 0)  # the attempt finds the marker and lets the precompute run
+        self.assertEqual(self.precompact(), 0)  # the precompute starts; the turn then ends without a tool call
         self.assertIn("Carry on with what was in progress", self.run_hook("Stop", stop_hook_active=False)[1]["reason"])
 
     def test_no_resume_when_the_dump_was_not_asked_mid_turn(self):
@@ -725,22 +898,20 @@ class Gate(unittest.TestCase):
     def test_the_marker_not_the_turn_end_marks_the_dump_end(self):
         self.ctx(320_000)
         self.dumped()
-        self.result()
-        self.ctx(330_000)  # the dump's turn goes on with other work
-        self.run_hook("Stop", stop_hook_active=False)
+        self.ctx(330_000)
+        self.tool()  # the dump's turn goes on with other work
+        self.stop("The figures are done.")
         self.assertEqual(self.precompact(), 2)
 
     def test_one_top_up_then_the_full_compaction_gets_the_dump(self):
         self.ctx(305_000)
         self.assertEqual(self.precompact(), 2)  # the first precompute attempt asks for the dump
         self.dumped()
-        self.user()
-        self.ctx(312_000)
+        self.worked(312_000)
         self.assertEqual(self.precompact(), 2)  # stale: one top-up
         self.assertIn("short top-up", self.ctx_of(self.tool()[1]))
         self.dumped()
-        self.user()
-        self.ctx(330_000)
+        self.worked(330_000)
         self.assertEqual(self.precompact(), 2)  # stale again, 37K below the 367K compaction point
         self.assertIsNone(self.tool()[1])  # no third request for a precompute
         self.user()
@@ -759,8 +930,7 @@ class Gate(unittest.TestCase):
         self.precompact()
         for tokens in (800_000, 810_000):
             self.dumped()
-            self.user()
-            self.ctx(tokens, model=fable)
+            self.worked(tokens, model=fable)
             self.assertEqual(self.precompact(), 2)
             self.assertIn("short top-up", self.ctx_of(self.tool()[1]))
 
@@ -768,8 +938,7 @@ class Gate(unittest.TestCase):
         self.ctx(320_000)
         self.dumped()
         self.assertEqual(self.precompact(), 0)  # the precompute starts right after the dump
-        self.user()
-        self.ctx(340_000)
+        self.worked(340_000)
         self.assertEqual(self.precompact(), 2)  # a later attempt before the swap: stale, held
         out = self.ctx_of(self.run_hook("SessionStart", source="compact")[1])  # the precomputed summary goes in
         self.assertNotIn("WITHOUT", out)
@@ -785,41 +954,114 @@ class Gate(unittest.TestCase):
             "compactMetadata": meta,
         })
 
-    def test_gap_logged_after_a_compaction(self):
-        rows = (  # name, cut two replies after the dump, how the record names the kept part
-            ("cut at the marker reply", False, "segment"),
-            ("cut two replies later", True, "segment"),
-            ("a record with only the kept message list", True, "list"),
+    def test_gap_logged_once_the_compaction_record_is_written(self):
+        rows = (  # name, how the dump ended, work after it, how the record names the kept part
+            ("cut at the signal's reply", "signal", False, "segment"),
+            ("cut at the final reply", "marker", False, "segment"),
+            ("cut two replies later", "signal", True, "segment"),
+            ("a record with only the kept message list", "signal", True, "list"),
         )
-        for name, later, kept_as in rows:
+        for name, how, later, kept_as in rows:
             with self.subTest(name):
                 self.restart()
+                self.boundary({"trigger": "auto", "preTokens": 1, "preservedSegment": {"headUuid": "old"}})
                 self.ctx(320_000)
-                head = self.dumped()
-                self.tool()  # notices the marker: the dump's end is recorded
+                if how == "signal":
+                    head = self.dumped()
+                else:
+                    self.dump_call()
+                    self.stop(MARKER)
+                    self.user("Stop hook feedback: carry on")
+                    head = self.text("Nothing is left to do.")
+                self.assertEqual(self.precompact(), 0)
                 if later:
-                    self.user()
-                    self.ctx(330_000)
+                    self.worked(330_000)
                     self.user()
                     head = self.ctx(340_000)
                 self.user()
+                self.run_hook("SessionStart", source="compact")  # the record is not in the transcript yet:
+                self.pre("Skill", skill="mf:spinup")  # only the previous compaction's is
                 meta = {"trigger": "auto", "preTokens": 371_000, "precomputed": True}
                 if kept_as == "segment":
                     meta["preservedSegment"] = {"headUuid": head}
                 else:
                     meta["preservedMessages"] = {"allUuids": [head, str(uuid.uuid4())]}
                 self.boundary(meta)
-                self.run_hook("SessionStart", source="compact")
-                rec = self.last_log("SessionStart")
+                self.tool()
+                rec = self.last_log("PostToolUse")
+                self.assertEqual((rec["action"], rec["pre_tokens"]), ("gap", 371_000))
                 self.assertEqual(rec["gap_entries"], 3 if later else 0)  # a prompt, a reply, a prompt
-                self.assertIs(rec["precomputed"], True)
 
     def test_unreadable_compaction_record_still_reorients(self):
         self.auto_compacted_without_session_start()
         self.boundary("not an object")
         out = self.ctx_of(self.run_hook("SessionStart", source="compact")[1])
         self.assertIn('skill "mf:spinup"', out)
-        self.assertTrue(self.last_log("SessionStart")["gap"].startswith("error"))
+        self.assertIsNone(self.pre("Skill", skill="mf:spinup"))
+        self.assertEqual(self.last_log("PreToolUse")["action"], "spinup-invoked")
+
+    def test_gap_is_given_up_when_no_new_record_comes(self):
+        self.boundary({"trigger": "auto", "preTokens": 1})  # an earlier compaction's: never to be reported
+        self.auto_compacted_without_session_start()
+        self.run_hook("SessionStart", source="compact")
+        for _ in range(9):
+            self.pre("Skill", skill="mf:spinup")
+        self.assertIsNone(self.last_log("PreToolUse").get("gap"))
+        self.pre("Skill", skill="mf:spinup")
+        self.assertEqual(self.last_log("PreToolUse").get("gap"), "no-record")
+
+    def test_gap_after_a_compaction_the_gate_did_not_see_coming(self):
+        self.boundary({"trigger": "auto", "preTokens": 1})
+        self.ctx(320_000)
+        self.run_hook("SessionStart", source="compact")  # no PreCompact before it
+        self.pre("Read")  # its record is not written yet
+        self.boundary({"trigger": "auto", "preTokens": 2})
+        self.pre("Skill", skill="mf:spinup")
+        lines = (self.home / ".claude" / "compact-gate" / "log").read_text().splitlines()
+        self.assertEqual([r["pre_tokens"] for r in map(json.loads, lines) if r.get("action") == "gap"], [2])
+
+    def test_a_transcript_line_that_is_no_entry_is_skipped(self):
+        self.ctx(320_000)
+        with self.tp.open("a", encoding="utf-8") as f:
+            f.write("[]\n")
+        self.assertIn("mf:spinup", self.ctx_of(self.run_hook("SessionStart", source="compact")[1]))
+        self.assertEqual(self.precompact(), 2)
+
+    def test_gap_after_a_manual_compaction_describes_that_one(self):
+        self.boundary({"trigger": "auto", "preTokens": 1})
+        self.ctx(320_000)
+        self.run_hook("PreCompact", trigger="manual")
+        self.run_hook("SessionStart", source="compact")
+        self.pre("Read")  # its record is not written yet
+        self.boundary({"trigger": "manual", "preTokens": 2})
+        self.pre("Read")
+        self.assertEqual(self.last_log("PreToolUse")["pre_tokens"], 2)
+
+    def test_gap_when_the_record_is_written_before_the_session_start(self):
+        for trigger, size in (("auto", 2), ("manual", 3)):  # both cases write to one log
+            with self.subTest(trigger):
+                self.restart()
+                self.boundary({"trigger": "auto", "preTokens": 1})
+                self.ctx(320_000)
+                self.dumped()
+                self.run_hook("PreCompact", trigger=trigger)
+                self.boundary({"trigger": trigger, "preTokens": size})
+                self.run_hook("SessionStart", source="compact")
+                self.pre("Skill", skill="mf:spinup")
+                lines = (self.home / ".claude" / "compact-gate" / "log").read_text().splitlines()
+                gaps = [r.get("pre_tokens") for r in map(json.loads, lines) if r.get("action") == "gap"]
+                self.assertEqual(gaps[-1:], [size])
+
+    def test_only_an_asked_for_dump_is_handed_back(self):
+        self.ctx(200_000)
+        self.dump_call()  # Claude's own dump
+        self.assertIsNone(self.signal()[0])
+
+    def test_a_reply_that_is_not_valid_text_does_not_break_the_gate(self):
+        self.ctx(320_000)
+        self.dump_call()
+        self.assertEqual(self.run_hook("Stop", last_assistant_message=f"\ud83d\n{MARKER}")[1], None)
+        self.assertEqual(self.precompact(), 0)
 
     def auto_compacted_without_session_start(self):
         self.ctx(370_000)
@@ -852,8 +1094,7 @@ class Gate(unittest.TestCase):
 
     def auto_compacted(self):
         self.ctx(370_000)
-        self.dump_call()
-        self.text(MARKER)
+        self.dumped()
         self.assertEqual(self.precompact(), 0)
         self.run_hook("SessionStart", source="compact")
 
@@ -908,8 +1149,7 @@ class Gate(unittest.TestCase):
 
     def test_manual_compact_after_stale_dump_runs_no_spinup(self):
         self.ctx(100_000)
-        self.dump_call()
-        self.text(MARKER)
+        self.dumped()
         self.tool()  # the dump finishes at ~100K
         self.ctx(300_000)  # +200K: past the 120K a dump covers with a 400K window
         self.tool()
@@ -1002,9 +1242,7 @@ class Gate(unittest.TestCase):
 
     def test_idle_compaction_allowed_when_a_dump_covers_it(self):
         self.ctx(250_000)
-        self.dump_call()
-        self.text(MARKER)
-        self.tool()
+        self.dumped()
         self.age_activity(3_600)
         self.assertEqual(self.precompact(), 0)
 

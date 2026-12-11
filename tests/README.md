@@ -97,8 +97,10 @@ Skips without bash, GNU tar, sha256sum or git.
 
 Runs `plugins/compactgate/scripts/compact-gate.py` as Claude Code runs a hook. Each
 case is a subprocess fed one event's JSON, against a throwaway HOME whose
-transcript carries the token usage the case needs. The default fixture is a 400K
-window: compaction at 367K, and the dump request at 317K. Covered:
+transcript carries the token usage the case needs. A reply that reports a dump's
+end, or ends a turn, reaches that transcript only after its hook ran, as in an
+interactive session. The default fixture is a 400K window: compaction at 367K,
+and the dump request at 317K. Covered:
 
 - **nudging**: silent below the request point; the request repeats while
   ignored, and a turn end is blocked once;
@@ -106,28 +108,33 @@ window: compaction at 367K, and the dump request at 317K. Covered:
   running dump keeps it held. The first attempt, a precompute below the request
   point included, asks for the dump;
 - **fresh dump**: an attempt goes through only if nothing its summary would
-  cover came after the dump's end. A prompt after the last reply, or a tool call
-  in the marker's own reply, is kept word for word and does not count; a tool
-  result followed by another reply does, and so do another session's message
-  and a prompt queued mid-turn. A stale attempt asks for one top-up, then waits
+  cover came after the dump's end, checked for each kind of end against what may
+  follow it: nothing, a prompt, one closing reply, or that reply and a prompt are
+  fine; a tool call, an answered prompt or a second reply are not. A stale
+  attempt asks for one top-up, then waits
   for the compaction itself: within 10K of the compaction point, or retried one
   reply after the last hold (a window smaller than believed). Without room to
   hold that, every stale attempt asks for a top-up. A summary allowed after a
   dump keeps its label through a later hold;
 - **dump tracking**: a dump starts with a `Skill` call or a typed `/mf:dump`. It
-  ends at the reply with its marker line (by position, so a top-up never takes an
-  earlier marker); a typed `/mf:dump` without one ends at the end of its turn.
-  A `Skill`-started dump that ends its turn, or runs 40 calls, without a marker
-  counts as finished but never fresh;
-- **carrying on after the dump**: a dump asked for mid-turn (after a tool call
-  or with a prompt) has its turn end blocked once, also when it finished at a
-  compaction attempt; never twice in a row, never asking for a late marker (an
-  unmarked dump stays never fresh), and not after a request made at a turn end,
-  a typed `/mf:dump` (also one restarting an asked-for dump), Claude's own dump,
-  a new prompt, or work that went on after the marker;
-- **summary gap**: after a compaction, the log records how many messages its
-  summary covered past the dump's end, and an unreadable compaction record
-  still leaves the re-orientation in place;
+  ends with the Bash call that reports it (alone or at the end of a command, not
+  merely mentioned), with the marker line in the turn's final reply, even while
+  that reply is missing from the transcript, or with the turn of a typed
+  `/mf:dump` that holds nothing else. Any other dump that ends its turn, or runs
+  40 calls, without reporting its end counts as finished but never fresh. An end
+  reported without any dump does not count: the request is repeated at once;
+- **carrying on after the dump**: after a dump asked for mid-turn (after a tool
+  call or with a prompt), Claude is told to carry on when the dump reports its
+  end, and the turn end is blocked once; never twice in a row, never asking for a
+  late marker (an unmarked dump stays never fresh), not while a background task
+  runs or a wake-up is scheduled, and not after a request made at a turn end, a
+  typed `/mf:dump` (also one restarting an asked-for dump), Claude's own dump, a
+  prompt from the user (a task's notification or another session's message is
+  none, unless it starts a new turn, as after Esc), or work that went on after
+  the dump;
+- **summary gap**: once the compaction's own record is in the transcript, and not
+  the previous one's, the log records how many messages its summary covered past
+  the dump's end; it gives up after ten hook calls. An unreadable record still leaves the re-orientation in place;
 - **forcing**: at the forced point, which `COMPACT_GATE_FORCE_AT` can move; on an
   unknown size; after requests failed during a hold. Tool results since the last
   reply count, but images and duplicated results do not count as bytes;

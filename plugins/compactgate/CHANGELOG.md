@@ -3,6 +3,56 @@
 All notable changes to the `cg` (compactgate) plugin are documented here.
 This project adheres to [Semantic Versioning](https://semver.org/).
 
+## 0.3.1 — 2026-12-11
+
+The gate now sees the end of a dump in a live session. 0.2.0 and 0.3.0 looked
+for the completion marker in the transcript file, which Claude Code writes with
+a delay: at a turn end the final reply, where the marker usually is, was not in
+the file yet (18 of 18 dump endings checked). Such a dump never counted, so the
+gate held the compaction, asked for another dump, and blocked another turn end:
+on 2026-12-11 five dumps in a row, from 647K to 823K tokens, until the user
+compacted by hand.
+
+- **Read from the hooks' own input.** The dump's end, and what came after it,
+  come from the events Claude Code hands the hooks, in order, and no longer from
+  the transcript. The dump stays fresh while nothing followed its end but one
+  closing reply, one prompt, or the two in that order: Claude Code keeps those
+  word for word.
+- **The end is reported by a command.** The request now asks for
+  `echo "compact-gate: dump complete"`, which reaches the hook intact in the
+  middle of a turn, where a line of text can be stored reworded. A compaction
+  that was due then goes ahead on the very next request; a background
+  precompute, at Claude Code's next attempt. The line in the turn's final reply
+  still counts. Run without the skill ("nothing new since the last dump"), the
+  command does not count, and the gate says so at once.
+- **A typed `/mf:dump` vouches only for itself.** Its turn counted as the dump
+  whatever else happened in it. Now more text in the same prompt, another prompt
+  (queued, or after Esc) or a background task's notice leaves its end unknown:
+  it lets no compaction through, and a top-up is due first.
+- **Fewer blocked turn ends.** Claude is told to carry on as soon as the dump
+  reports its end, and the turn end is not blocked while a background task is
+  running or a wake-up is scheduled.
+- **A notification is not you.** A background task's notice, or another session's
+  message, arriving during a dump the gate asked for mid-task cancelled the
+  request to carry on afterwards, as if you had taken over. Now only your own
+  prompt does, or Esc. Nor does a notice repeat the request at once any more, which
+  could bring up the reminder meant for an ignored one.
+- **The gap check waits for its data.** It read the previous compaction's record;
+  it now waits until the new one is written, and has its own log line
+  (`"action": "gap"`) instead of the `SessionStart` one.
+
+Checked in live interactive sessions (Claude Code 2.1.345) while it was being
+written: 23 automatic compactions out of 23 had nothing undumped in the summary,
+and none had to be forced. Twenty were full compactions, each let through within
+a second of the dump's end; in one of them the marker was only in the final
+reply, and that reply was missing from the file. Three were background
+precomputes, let through at the prompt after a typed `/mf:dump` and swapped in
+about 65 seconds later. The last five, one precompute among them, ran on the
+released code. In one session Claude (Haiku 5.5) took the request for a prompt
+injection and put the dump off until its turn ended, at 306K tokens with a 150K
+window; the gate held the compaction until then.
+Existing installs need no action; restart running sessions to load it.
+
 ## 0.3.0 — 2026-12-10
 
 The turn no longer ends with a dump the gate asked for in the middle of a task.

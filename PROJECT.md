@@ -98,23 +98,31 @@ docs/roadmap.md                   # deferred and parked ideas
   undocumented transcript format and compaction thresholds, as of `VALIDATED_VERSION` in the
   script (2.1.334), and where Claude Code cuts a summary: the last reply before a compaction, or
   before its precompute started, is kept (local transcripts, 2.1.307–2.1.341: 28 of 28 full
-  compactions; the precompute half on only 2, so provisional). After an automatic compaction the
-  gate allowed (`last_trigger` `auto`), the log's `SessionStart` line must show `gap_entries` 0;
+  compactions; the precompute half on only 5, so provisional). After an automatic compaction the
+  gate allowed (`last_trigger` `auto`), the log's next `gap` line must show `gap_entries` 0;
   anything else means a summary covered undumped work, through a moved cut or one written
   without a PreCompact hook. A manual `/compact` may show more, by design.
-  `test_compact_gate.py` checks the hook against those assumptions, not against
-  Claude Code: after a Claude Code update, re-derive the thresholds and run one headless
-  end-to-end session before bumping `VALIDATED_VERSION`. Headless runs are exempt by
-  default, so opt them in, and shrink the window until compaction happens, with a task
-  that reads a few large files one at a time:
+- `cg`'s hook must not judge the current turn from the transcript file: Claude Code writes it with
+  a delay, and at a turn end in an interactive session the final reply is not in it. Headless runs
+  do have it, and so do fixtures written before the hook call, so both hide that kind of bug (0.2.0
+  and 0.3.0 shipped it). `test_compact_gate.py` checks the hook against assumptions, not against
+  Claude Code: before a release that touches dump tracking, and after a Claude Code update (then
+  re-derive the thresholds too, before bumping `VALIDATED_VERSION`), run one **interactive**
+  end-to-end session, for example in `tmux`, with a small window and a task that reads a dozen
+  files of ~10K tokens one at a time:
 
     ```
-    COMPACT_GATE_ENTRYPOINTS=cli,sdk-cli COMPACT_GATE_WINDOW=150000 claude -p --autocompact 150k \
-      --plugin-dir plugins/mindfunnel --plugin-dir plugins/compactgate "<task>"
+    COMPACT_GATE_HOME=<scratch dir> COMPACT_GATE_WINDOW=150000 claude --autocompact 150k \
+      --setting-sources "" --allowedTools "Bash Read Write Edit Skill" \
+      --plugin-dir plugins/mindfunnel --plugin-dir plugins/compactgate
     ```
 
-    The gate's log (`~/.claude/compact-gate/log`, or `$COMPACT_GATE_HOME/log` when set) must
-    show `allow-dumped` and `spinup-invoked`. Also run `claude plugin validate plugins/compactgate`.
+    `$COMPACT_GATE_HOME/log` must show `dump-done` with `end` `signal`, `allow-dumped` right after it,
+    `spinup-invoked`, and `gap_entries` 0. A 150K window compacts before the background precompute
+    would start (80% of the window), so it shows only full compactions. For a precompute and its swap
+    (`precomputed` true in the `gap` line), use 300K: stop at ~225K, type `/mf:dump`, then paste a
+    prompt of ~20K tokens that goes on with the task in small, slow steps. Also run
+    `claude plugin validate plugins/compactgate`.
 
 - Nothing checks the root README's prose, layout tree or license paragraph:
   grep it on every plugin or skill change.
