@@ -104,13 +104,26 @@ and the dump request at 317K. Covered:
 
 - **nudging**: silent below the request point; the request repeats while
   ignored, and a turn end is blocked once;
+- **a precompute's wait**: an attempt with room before the compaction point stays
+  open, in a process of its own, until the dump ends, and then goes through
+  whatever followed that dump. It needs a dump begun since the attempt, or the
+  reported end of one already running; one cut short by Esc does not do, and is
+  asked for again. It is refused near the compaction point and the forced one
+  (bounded by the last request that set off no precompute when the window turns
+  out smaller than believed), when a reply is long overdue (but not while a
+  parallel call runs, or after Esc), in time before the hook's own timeout, on
+  `/compact`, `/rewind` or a later attempt, and when the transcript is gone. A
+  refusal is never followed by a wait on the next request. The other cases run
+  with `COMPACT_GATE_WAIT=0`, where every attempt is answered at once;
 - **holding**: an automatic compaction is held until a dump has finished. A
   running dump keeps it held. The first attempt, a precompute below the request
   point included, asks for the dump;
 - **fresh dump**: an attempt goes through only if nothing its summary would
   cover came after the dump's end, checked for each kind of end against what may
   follow it: nothing, a prompt, one closing reply, or that reply and a prompt are
-  fine; a tool call, an answered prompt or a second reply are not. A stale
+  fine; a tool call, an answered prompt or a second reply are not. A call made in
+  the same reply as the signal is fine too, if the transcript shows it there and
+  no reply followed. A stale
   attempt asks for one top-up, then waits
   for the compaction itself: within 10K of the compaction point, or retried one
   reply after the last hold (a window smaller than believed). Without room to

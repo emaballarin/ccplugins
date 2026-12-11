@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -9,6 +10,7 @@ import tempfile
 import time
 import unittest
 import uuid
+from contextlib import contextmanager
 from datetime import datetime
 from datetime import UTC
 from pathlib import Path
@@ -36,6 +38,7 @@ SCRUB = (
     "COMPACT_GATE_DUMP_BUFFER",
     "COMPACT_GATE_FORCE_AT",
     "COMPACT_GATE_ENTRYPOINTS",
+    "COMPACT_GATE_WAIT",
     "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
     "DISABLE_AUTO_COMPACT",
     "DISABLE_COMPACT",
@@ -48,7 +51,7 @@ def iso(t: float) -> str:
 
 
 class Gate(unittest.TestCase):
-    """Default fixture: window 400K → compaction 367K, nudge 317K, precompute ~304K, force 940K."""
+    """Default fixture: window 400K → compaction 367K, nudge 317K, precompute from ~323K, force 940K."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -124,6 +127,7 @@ class Gate(unittest.TestCase):
         env = {**os.environ, "HOME": str(self.home), "CLAUDE_CODE_ENTRYPOINT": "cli"}
         for k in SCRUB:
             env.pop(k, None)
+        env["COMPACT_GATE_WAIT"] = "0"  # answer a precompute's attempt at once; waiting() has the other cases
         env.update(env_extra or {})
         cmd = [HOOK_PYTHON, "-I", str(SCRIPT)]
         if teammate:
@@ -150,6 +154,41 @@ class Gate(unittest.TestCase):
     def precompact(self, **kw):
         return self.run_hook("PreCompact", trigger="auto", **kw)[0]
 
+    @contextmanager
+    def waiting(self, seconds=20, **env_extra):
+        """An automatic PreCompact left running, as Claude Code leaves it during a precompute, until the block ends."""
+        inp = {
+            "session_id": self.sid,
+            "transcript_path": str(self.tp),
+            "cwd": str(self.cwd),
+            "hook_event_name": "PreCompact",
+            "trigger": "auto",
+        }
+        env = {k: v for k, v in os.environ.items() if k not in SCRUB}
+        env |= {"HOME": str(self.home), "CLAUDE_CODE_ENTRYPOINT": "cli", "COMPACT_GATE_WAIT": str(seconds), **env_extra}
+        before = self.state().get("attempt")
+        with subprocess.Popen(
+            [HOOK_PYTHON, "-I", str(SCRIPT)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env=env,
+        ) as p:
+            p.stdin.write(json.dumps(inp).encode())
+            p.stdin.close()
+            until = time.time() + 10
+            while p.poll() is None and self.state().get("attempt") in (None, before) and time.time() < until:
+                time.sleep(0.05)
+            try:
+                yield p
+            finally:
+                p.kill()
+
+    def still_waiting(self, p):
+        """The hook has looked at the state at least once more and has not answered."""
+        time.sleep(1.5)
+        return p.poll() is None
+
     def state(self):
         f = self.home / ".claude" / "compact-gate" / "state" / f"{self.sid}.json"
         return json.loads(f.read_text()) if f.exists() else {}
@@ -169,6 +208,7 @@ class Gate(unittest.TestCase):
         self.assertIn('skill "mf:dump"', self.ctx_of(out))
         self.assertIn(f'run `echo "{MARKER}"` with the Bash tool', self.ctx_of(out))  # what the hook listens for
         self.assertIn("without Bash, end your turn right after the dump", self.ctx_of(out))  # no work before the marker
+        self.assertIn("hook of the cg plugin, which the user installed", self.ctx_of(out))  # not a tool's output
         self.assertNotIn("systemMessage", out)
         outs = [self.tool()[1] for _ in range(8)]
         self.assertEqual([o is not None for o in outs], [False] * 7 + [True])
@@ -540,8 +580,8 @@ class Gate(unittest.TestCase):
         self.add(e)
         return e["uuid"]
 
-    def result(self):
-        return self.user([{"type": "tool_result", "tool_use_id": "toolu_1", "content": "ok"}])
+    def result(self, chars=2):
+        return self.user([{"type": "tool_result", "tool_use_id": "toolu_1", "content": "ok" * (chars // 2)}])
 
     def signal(self, command=f'echo "{MARKER}"'):
         """The Bash call that reports a dump's end. Its entries reach the transcript only after the hooks ran."""
@@ -592,6 +632,291 @@ class Gate(unittest.TestCase):
         self.dump_call()
         self.assertEqual(self.stop(f"Memory updated.\n\n{MARKER}")["decision"], "block")  # carry on
         self.assertEqual(self.precompact(), 0)  # the continued turn's first request: compacted at once
+
+    # --- a precompute waits for its dump ---
+    def test_precompute_waits_for_the_dump_it_asks_for(self):
+        self.ctx(325_000)  # below the early request (317K)
+        with self.waiting() as p:
+            self.assertIn("mf:dump", self.ctx_of(self.tool()[1]))
+            self.dump_call()
+            self.tool("Write")
+            self.assertTrue(self.still_waiting(p))
+            self.signal()
+            self.worked(330_000)  # what follows is kept word for word: the summary was cut at the attempt
+            self.assertEqual(p.wait(10), 0)
+        self.assertEqual(self.last_log("PreCompact")["action"], "allow-dumped")
+        self.assertNotIn("held", self.state())
+        self.assertIsNone(self.tool()[1])  # ready for the swap: nothing more to dump
+        self.boundary({"trigger": "auto", "precomputed": True})
+        out = self.run_hook("SessionStart", source="compact")[1]
+        self.assertIn("memory covers everything the summary covers", self.ctx_of(out))
+
+    def test_precompute_with_a_fresh_dump_or_the_full_compaction_do_not_wait(self):
+        self.ctx(325_000)
+        self.dumped()
+        with self.waiting() as p:
+            self.assertEqual(p.wait(5), 0)
+        self.restart()
+        self.ctx(360_000)  # the full compaction (367K) blocks the session: waiting here would freeze it
+        with self.waiting() as p:
+            self.assertEqual(p.wait(5), 2)
+        self.assertNotIn("waited", self.last_log("PreCompact"))
+
+    def test_precompute_during_a_dump_needs_its_end_reported(self):
+        for reported in (True, False):
+            with self.subTest(reported=reported):
+                self.restart()
+                self.ctx(325_000)
+                self.dump_call()  # Claude's own, begun before the attempt: work may have come after it
+                with self.waiting() as p:
+                    self.assertIsNone(self.tool()[1])  # under way: nothing to ask for
+                    if reported:
+                        self.signal()
+                        self.assertEqual(p.wait(10), 0)
+                        continue
+                    self.assertIn("mf:dump", self.stop("Memory saved, and the bug is fixed.")["reason"])
+                    self.assertTrue(self.still_waiting(p))
+
+    def test_a_dump_begun_during_the_wait_counts_however_it_ends(self):
+        self.ctx(325_000)
+        with self.waiting() as p:
+            self.tool()
+            self.dump_call()
+            self.stop("Memory saved, and the bug is fixed.")  # its end not reported
+            self.assertEqual(p.wait(10), 0)
+        self.run_hook("SessionStart", source="compact")
+        self.boundary({"trigger": "auto", "precomputed": True})
+        self.pre("Skill", skill="mf:spinup")
+        lines = (self.home / ".claude" / "compact-gate" / "log").read_text().splitlines()
+        gap = next(r for r in map(json.loads, lines) if r.get("action") == "gap")
+        self.assertNotEqual(gap.get("gap"), "no-dump")  # which would read as undumped work
+
+    def test_a_dump_cut_short_by_esc_does_not_count(self):
+        self.ctx(325_000)
+        with self.waiting() as p:
+            self.tool(prompt_id="turn-1")
+            self.run_hook("PostToolUse", tool_name="Skill", tool_input={"skill": "mf:dump"}, prompt_id="turn-1")
+            # Esc: no Stop. The next prompt starts another turn and is asked again.
+            out = self.run_hook("UserPromptSubmit", prompt="do this instead", prompt_id="turn-2")[1]
+            self.assertIn("mf:dump", self.ctx_of(out))
+            self.assertNotIn("systemMessage", out)  # the request was not ignored
+            self.assertTrue(self.still_waiting(p))
+
+    def test_a_dump_cut_short_is_over_also_without_a_wait(self):
+        for prompt_id in ("turn-2", None):  # no id: an older Claude Code, where the two can't be told apart
+            with self.subTest(prompt_id=prompt_id):
+                self.restart()
+                first, later = ({"prompt_id": "turn-1"}, {"prompt_id": prompt_id}) if prompt_id else ({}, {})
+                self.ctx(325_000)
+                if prompt_id:
+                    self.run_hook("PostToolUse", tool_name="Skill", tool_input={"skill": "mf:dump"}, **first)
+                    self.run_hook("UserPromptSubmit", prompt="do this instead", **later)
+                with self.waiting() as p:
+                    self.assertIn("mf:dump", self.ctx_of(self.tool(**later)[1]))
+                    if not prompt_id:
+                        self.dump_call()
+                        self.run_hook("UserPromptSubmit", prompt="do this instead")
+                    self.stop("Done that.", **later)
+                    self.assertTrue(self.still_waiting(p))
+
+    def test_a_prompt_queued_during_the_dump_does_not_cut_it_short(self):
+        self.ctx(325_000)
+        with self.waiting() as p:
+            self.tool(prompt_id="turn-1")
+            self.run_hook("PostToolUse", tool_name="Skill", tool_input={"skill": "mf:dump"}, prompt_id="turn-1")
+            self.run_hook("UserPromptSubmit", prompt="also do this", prompt_id="turn-1")
+            self.signal()
+            self.assertEqual(p.wait(10), 0)
+
+    def test_waiting_ends_before_the_compaction_point(self):
+        self.ctx(325_000)
+        with self.waiting() as p:
+            self.tool()
+            self.assertTrue(self.still_waiting(p))
+            self.ctx(358_000)  # at 367K Claude Code would stop the session until this hook answers
+            self.assertEqual(p.wait(5), 2)
+        self.assertEqual(self.state()["want"], "dump")  # still asked for: the full compaction comes next
+
+    def test_waiting_ends_earlier_when_the_window_is_only_assumed(self):
+        self.write_settings({})  # taken for 1M; the precompute (85% of the window less 20K) tells another story
+        self.ctx(320_000)  # the last request that started none: the window is at least 396K, compacting at 363K
+        self.result(chars=100_000)  # and this, 25K tokens, set it off
+        with self.waiting() as p:
+            self.assertTrue(self.still_waiting(p))
+            self.ctx(354_000)
+            self.assertEqual(p.wait(5), 2)
+        with self.waiting() as p:  # the next attempt's own size, far above, says nothing new
+            self.assertEqual(p.wait(5), 2)
+        self.assertNotIn("waited", self.last_log("PreCompact"))
+
+    def test_waiting_ends_when_the_session_seems_stuck_on_it(self):
+        long_ago = time.time() - 600
+        calls = [{"type": "tool_use", "id": i, "name": "Bash"} for i in ("toolu_1", "toolu_2")]
+        message = {"id": "m1", "model": OPUS, "content": calls}
+        rows = {
+            "result": (True, self.result),  # the next reply should have come by now
+            "idle": (False, lambda: None),
+            "a parallel call still running": (
+                False,
+                lambda: (self.add({"type": "assistant", "uuid": "u1", "message": message}), self.result()),
+            ),
+            "esc": (False, lambda: self.user([{"type": "text", "text": "[Request interrupted by user]"}])),
+            "esc, then a prompt": (
+                True,
+                lambda: (self.user([{"type": "text", "text": "[Request interrupted by user]"}]), self.user("go on")),
+            ),
+            "a local command": (False, lambda: self.user("<local-command-stdout>Context: 41%</local-command-stdout>")),
+        }
+        for name, (pending, act) in rows.items():
+            with self.subTest(name):
+                self.restart()
+                self.ctx(325_000)
+                act()
+                with self.waiting() as p:
+                    os.utime(self.tp, (long_ago, long_ago))
+                    if pending:
+                        self.assertEqual(p.wait(5), 2)
+                    else:
+                        self.assertTrue(self.still_waiting(p))
+
+    def test_waiting_ends_in_time(self):
+        self.ctx(325_000)
+        with self.waiting(seconds=2) as p:
+            self.assertEqual(p.wait(10), 2)
+        self.assertEqual(self.last_log("PreCompact")["why"], "timeout")
+
+    def test_waiting_gives_way(self):
+        rows = {
+            "manual": lambda: self.assertEqual(self.run_hook("PreCompact", trigger="manual")[0], 0),
+            "rewind": lambda: (self.ctx(200_000), self.tool()),
+            "transcript gone": self.tp.unlink,
+        }
+        for name, act in rows.items():
+            with self.subTest(name):
+                self.restart()
+                self.ctx(325_000)
+                with self.waiting() as p:
+                    act()
+                    self.assertEqual(p.wait(5), 2)
+
+    def test_a_later_attempt_replaces_the_one_waiting(self):
+        self.ctx(325_000)
+        with self.waiting() as first:
+            self.worked(328_000)
+            self.worked(331_000)
+            with self.waiting() as second:
+                self.assertEqual(first.wait(5), 2)
+                self.dumped()
+                self.assertEqual(second.wait(10), 0)
+
+    def test_waiting_never_blocks_every_request(self):
+        for why in ("timeout", "stuck"):
+            with self.subTest(why):
+                self.restart()
+                self.ctx(325_000)
+                self.result()
+                with self.waiting(seconds=2) as p:
+                    if why == "stuck":
+                        os.utime(self.tp, (time.time() - 600,) * 2)
+                    self.assertEqual(p.wait(10), 2)
+                self.assertEqual(self.last_log("PreCompact")["why"], why)
+                self.assertNotIn("attempt", self.state())
+                with self.waiting() as p:  # at once again: a full compaction, in a window smaller than believed
+                    self.assertEqual(p.wait(5), 2)
+                self.assertNotIn("waited", self.last_log("PreCompact"))
+                self.worked(328_000)
+                self.worked(331_000)
+                with self.waiting() as p:  # after growth, a precompute; but after "stuck" this cycle waits no more
+                    self.assertEqual(self.still_waiting(p), why == "timeout")
+
+    def test_waiting_respects_a_window_smaller_than_the_configured_one(self):
+        self.write_settings({"autoCompactWindow": 783000})  # but started with --autocompact 300k, say
+        self.ctx(235_000)  # compaction at 267K
+        with self.waiting() as p:
+            self.assertTrue(self.still_waiting(p))
+            self.ctx(255_000)
+            self.assertEqual(p.wait(5), 2)
+
+    def test_the_bound_for_a_smaller_window_holds_as_the_context_grows(self):
+        self.ctx(300_000)  # believed 400K, where a precompute starts at 323K: really 373K, compacting at 340K
+        with self.waiting() as p:
+            self.assertTrue(self.still_waiting(p))
+            self.assertTrue(self.still_waiting(p))
+            self.ctx(335_000)  # a size at which a precompute could start in the believed window
+            self.assertEqual(p.wait(5), 2)
+
+    def test_an_assumed_window_is_bounded_by_the_first_attempt_also_when_fresh(self):
+        self.write_settings({})
+        self.ctx(320_000)
+        self.dumped()
+        self.assertEqual(self.precompact(), 0)  # ... and then the precompute fails, say
+        self.worked(340_000)
+        self.worked(367_000)
+        with self.waiting() as p:
+            self.assertEqual(p.wait(5), 2)
+        self.assertNotIn("waited", self.last_log("PreCompact"))
+
+    def test_waiting_has_the_whole_room_of_a_window_known_rightly(self):
+        self.ctx(290_000)  # the transcript lags: the result that set off the precompute, at 323K, is not in it yet
+        with self.waiting() as p:
+            self.result(chars=160_000)
+            self.assertTrue(self.still_waiting(p))
+            self.ctx(350_000)  # the bound for a wrong window would be 318K
+            self.assertTrue(self.still_waiting(p))
+            self.ctx(358_000)
+            self.assertEqual(p.wait(5), 2)
+
+    def test_a_refused_wait_is_followed_by_the_full_compaction(self):
+        self.ctx(325_000)
+        with self.waiting() as p:
+            self.worked(330_000)
+            self.worked(345_000)
+            self.ctx(358_000)
+            self.assertEqual(p.wait(5), 2)
+        self.ctx(356_000)  # right after it, whatever the estimate says
+        with self.waiting() as p:
+            self.assertEqual(p.wait(5), 2)
+        self.assertNotIn("waited", self.last_log("PreCompact"))
+
+    def test_a_resumed_session_has_no_hook_waiting(self):
+        self.ctx(325_000)
+        with self.waiting():
+            pass  # Claude Code quits, and the hook with it
+        self.run_hook("SessionStart", source="resume")
+        self.assertNotIn("attempt", self.state())
+
+    def test_waiting_ends_before_the_forced_point(self):
+        self.ctx(325_000)
+        with self.waiting(COMPACT_GATE_FORCE_AT="340k") as p:
+            self.assertTrue(self.still_waiting(p))
+            self.ctx(341_000)
+            self.assertEqual(p.wait(5), 2)
+
+    def test_early_request_leaves_the_first_word_to_the_precompute(self):
+        wait = {"COMPACT_GATE_WAIT": "1500"}
+        self.ctx(330_000)  # past 317K, and past 323K, where a precompute should start any moment
+        self.assertIsNone(self.tool(env_extra=wait)[1])
+        self.ctx(334_000)  # none came
+        self.assertIn("mf:dump", self.ctx_of(self.tool(env_extra=wait)[1]))
+
+    def test_the_hand_back_survives_the_end_of_the_wait(self):
+        self.write_settings({"autoCompactWindow": 783000})
+        self.ctx(650_000)
+        with self.waiting() as p:
+            self.tool(prompt_id="turn-1")
+            self.run_hook("PostToolUse", tool_name="Skill", tool_input={"skill": "mf:dump"}, prompt_id="turn-1")
+            self.signal()
+            self.assertEqual(p.wait(10), 0)
+        note = "<task-notification>\n<task-id>b1</task-id>\n</task-notification>"
+        self.run_hook("UserPromptSubmit", prompt=note, prompt_id="turn-1")
+        self.assertIn("Carry on", self.stop("Dump done.", prompt_id="turn-1")["reason"])
+
+    def test_waiting_asks_for_a_top_up_when_an_earlier_dump_went_stale(self):
+        self.ctx(310_000)
+        self.dumped()
+        self.worked(325_000)
+        with self.waiting():
+            self.assertIn("short top-up", self.ctx_of(self.tool()[1]))
 
     def test_signal_ends_the_dump_mid_turn_and_hands_back(self):
         self.ctx(370_000)
@@ -678,6 +1003,76 @@ class Gate(unittest.TestCase):
         self.tool("Edit")
         self.stop("Memory updated, and the bug is fixed.")
         self.assertEqual(self.precompact(), 2)
+
+    def test_calls_in_the_same_reply_as_the_signal_are_kept_with_it(self):
+        signal = {"tool_name": "Bash", "tool_input": {"command": f'echo "{MARKER}"'}, "tool_use_id": "toolu_s"}
+        read = {"tool_name": "Read", "tool_input": {"file_path": "/x"}, "tool_use_id": "toolu_r"}
+        pre, post = "PreToolUse", "PostToolUse"
+        together = [(pre, signal), (pre, read), (post, signal), (post, read)]
+        in_turn = [(pre, signal), (post, signal), (pre, read), (post, read)]
+        queued = ("UserPromptSubmit", {"prompt": "also do this"})
+        answer = ("Stop", {"last_assistant_message": "The file says so."})
+        rows = {
+            "together": (together, "one", 0),
+            "one after the other": (in_turn, "one", 0),
+            "a prompt queued meanwhile": ([*together[:3], queued, together[3]], "one", 0),
+            "a reply after them": ([*together, answer], "one", 2),  # the summary would cover what Read returned
+            "a reply of its own": (in_turn, "two", 2),
+            "not in the transcript yet": (together, None, 2),
+        }
+        for name, (events, replies, rc) in rows.items():
+            with self.subTest(name):
+                self.restart()
+                self.ctx(370_000)
+                self.dump_call()
+                for event, inp in events:
+                    self.run_hook(event, **inp)
+                for call in ("toolu_s", "toolu_r") if replies else ():
+                    self.add({
+                        "type": "assistant",
+                        "uuid": str(uuid.uuid4()),
+                        "message": {
+                            "id": "m1" if replies == "one" else call,
+                            "model": OPUS,
+                            "content": [{"type": "tool_use", "id": call, "name": "x"}],
+                        },
+                    })
+                    self.user([{"type": "tool_result", "tool_use_id": call, "content": "ok"}])
+                self.assertEqual(self.precompact(), rc)
+                if rc == 0:  # a reply that fires no hook, such as one cut by Esc, comes between after all
+                    self.text("The file says", msg_id="m2")
+                    self.assertEqual(self.precompact(), 2)
+
+    def test_calls_made_with_an_earlier_signal_do_not_count_for_this_one(self):
+        self.ctx(370_000)
+        self.dumped()
+        self.worked(371_000)
+        self.dump_call()
+        signal = {"tool_name": "Bash", "tool_input": {"command": f'echo "{MARKER}"'}, "tool_use_id": "toolu_s"}
+        read = {"tool_name": "Read", "tool_input": {"file_path": "/x"}, "tool_use_id": "toolu_r"}
+        for event, inp in (
+            ("PreToolUse", signal),
+            ("PostToolUse", signal),
+            ("PreToolUse", read),
+            ("PostToolUse", read),
+        ):
+            self.run_hook(event, **inp)
+        calls = [{"type": "tool_use", "id": i, "name": "x"} for i in ("toolu_s", "toolu_r")]
+        message = {"id": "m1", "model": OPUS, "content": calls}
+        self.add({"type": "assistant", "uuid": str(uuid.uuid4()), "message": message})
+        self.assertEqual(self.precompact(), 0)
+
+    def test_an_unreported_dump_end_is_not_logged_as_one(self):
+        self.ctx(320_000)
+        self.dump_call()
+        self.stop("Memory saved, and the bug is fixed.")  # the fix may have come after the dump
+        self.ctx(945_000)
+        self.assertEqual(self.precompact(), 0)  # forced
+        self.run_hook("SessionStart", source="compact")
+        self.boundary({"trigger": "auto", "preTokens": 1})
+        self.pre("Skill", skill="mf:spinup")
+        lines = (self.home / ".claude" / "compact-gate" / "log").read_text().splitlines()
+        self.assertIn("no-dump", [r.get("gap") for r in map(json.loads, lines)])
 
     def test_signal_command_forms(self):
         rows = {
@@ -1470,6 +1865,9 @@ class PluginHooks(unittest.TestCase):
         # neither 0 nor 2 blocks the tool call, unless onFailure is "continue" (Claude Code 2.1.334).
         self.assertTrue(all(h.get("onFailure") == "continue" and "args" not in h for h in entries))
         self.assertIn("${CLAUDE_PLUGIN_ROOT}/scripts/compact-gate.py", self.command())
+        # On a timeout Claude Code goes on with the compaction: the gate must have answered well before.
+        wait = int(re.search(r"^WAIT_S = ([\d_]+)", SCRIPT.read_text(encoding="utf-8"), re.MULTILINE).group(1))
+        self.assertGreaterEqual(hooks["PreCompact"][0]["hooks"][0]["timeout"], wait + 120)
 
     @unittest.skipUnless(PY3_OK, "the command runs python3 from PATH, which must be 3.10+")
     def test_command_runs_the_gate(self):

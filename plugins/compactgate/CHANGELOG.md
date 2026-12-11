@@ -3,6 +3,53 @@
 All notable changes to the `cg` (compactgate) plugin are documented here.
 This project adheres to [Semantic Versioning](https://semver.org/).
 
+## 0.4.0 — 2026-12-11
+
+The dump now comes at the moment a background precompute starts, and the fast
+swap is back, in every cycle of a window with room for it (above ~300K). Claude
+Code precomputes the summary in the background and swaps it in at the compaction
+point, keeping word for word what came after the precompute started. The gate used to refuse a precompute without
+a fresh dump; Claude Code tried again only after the context had grown, when the
+dump was stale once more, so most compactions ran in full and the session waited
+for them.
+
+- **A precompute waits for its dump.** The gate asks for the dump and keeps the
+  precompute's hook waiting until the dump has ended. The session works on
+  meanwhile, and the summary covers the conversation as it was when the
+  precompute started: the dump covers all of it, whatever follows. One dump per
+  cycle, no top-ups, and nothing to do at the swap.
+- **The wait can't freeze the session.** It ends without a dump, as a refusal,
+  10K tokens before the compaction point, where Claude Code would block on it;
+  when a reply has been due for four minutes; after 25 minutes; and at once when
+  you run `/compact`. A full compaction then gets its dump as before. A window
+  smaller than the gate believes, such as one set with `--autocompact`, shows in
+  how early the precompute starts, and bounds the wait.
+- **The early request leaves the first word to the precompute.** With windows of
+  about 240K to 440K it came before the precompute did, which made two dumps.
+- **A call made together with the completion command is no longer work after the
+  dump.** Claude did that in about one dump in fifteen, and a full compaction
+  then asked for another one, up to five in a row. Claude Code keeps that whole
+  reply word for word, so the dump counts, as long as no other reply follows.
+- **A dump cut short by Esc is over.** It used to count as under way until the
+  next turn end; now, while a compaction is held or waiting, the next prompt asks
+  again.
+- **The request says where it comes from.** Claude sometimes took it for a prompt
+  injection and put the dump off to its turn end. With a sentence naming the hook
+  you installed, Haiku 5.5 followed the first request in 38 of 40 sessions,
+  against 27 of 40 without it.
+- **`COMPACT_GATE_WAIT`** sets the longest wait in seconds; `0` brings the old
+  refusal back. The `PreCompact` hook's timeout is now 30 minutes.
+
+Checked in live interactive sessions (Claude Code 2.1.345, Haiku 5.5) while it was
+being written: 34 automatic compactions out of 34 had nothing undumped in the
+summary, and none had to be forced. Fourteen were precomputed, each with one
+attempt, which waited 4 to 26 seconds for its dump, and 304 behind a five-minute
+command; the swap took under 0.1 seconds in thirteen and 2.9 in the one whose
+summary was not ready yet. Twenty ran in full, with windows of 150K and 300K,
+where a precompute mostly starts too close to the compaction for a dump to fit.
+Eight of the 34, two of them precomputed, ran on the released code. Existing
+installs need no action; restart running sessions to load it.
+
 ## 0.3.1 — 2026-12-11
 
 The gate now sees the end of a dump in a live session. 0.2.0 and 0.3.0 looked

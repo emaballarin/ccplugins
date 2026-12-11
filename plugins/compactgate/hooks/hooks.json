@@ -1,5 +1,5 @@
 {
-    "description": "compact-gate: asks Claude to run /mf:dump at an automatic compaction's first attempt, holds the compaction until a dump comes right before what its summary covers, asking for a short top-up when work came after the dump (forcing it at 940K tokens; holding needs an auto-compact window set below the model's full context); blocks, once, the turn end that follows a dump it asked for mid-task, so the interrupted work goes on, unless a running background task or a scheduled wake-up will start the next turn; and after the compaction, or a /compact a recent dump covers, refuses other tool calls until /mf:spinup has run (at most twice). Manual /compact is never held; subagents, teammates and headless runs are left alone. Needs the mf plugin for the skills, Linux or macOS, and python3 3.10+. onFailure is \"continue\" so that where Claude Code falls back to PowerShell (Windows without Git Bash) a failing command never blocks a tool call.",
+    "description": "compact-gate: asks Claude to run /mf:dump when Claude Code starts precomputing an automatic compaction's summary, and keeps the precompute waiting in the background until the dump has ended (at most 25 minutes, and never up to the compaction point); holds a full compaction until a dump comes right before it, asking for a short top-up when work came after the dump (forcing it at 940K tokens; holding needs an auto-compact window set below the model's full context); blocks, once, the turn end that follows a dump it asked for mid-task, so the interrupted work goes on, unless a running background task or a scheduled wake-up will start the next turn; and after the compaction, or a /compact a recent dump covers, refuses other tool calls until /mf:spinup has run (at most twice). Manual /compact is never held; subagents, teammates and headless runs are left alone. Needs the mf plugin for the skills, Linux or macOS, and python3 3.10+. onFailure is \"continue\" so that where Claude Code falls back to PowerShell (Windows without Git Bash) a failing command never blocks a tool call.",
     "hooks": {
         "PreToolUse": [
             {
@@ -57,7 +57,7 @@
                     {
                         "type": "command",
                         "command": "test -r \"${CLAUDE_PLUGIN_ROOT}/scripts/compact-gate.py\" || exit 0; exec python3 -I \"${CLAUDE_PLUGIN_ROOT}/scripts/compact-gate.py\"",
-                        "timeout": 15,
+                        "timeout": 1800,
                         "onFailure": "continue"
                     }
                 ]

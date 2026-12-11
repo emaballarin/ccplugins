@@ -97,8 +97,8 @@ docs/roadmap.md                   # deferred and parked ideas
 - `cg`'s compact-gate (`plugins/compactgate/scripts/compact-gate.py`) reads Claude Code's
   undocumented transcript format and compaction thresholds, as of `VALIDATED_VERSION` in the
   script (2.1.334), and where Claude Code cuts a summary: the last reply before a compaction, or
-  before its precompute started, is kept (local transcripts, 2.1.307–2.1.341: 28 of 28 full
-  compactions; the precompute half on only 5, so provisional). After an automatic compaction the
+  before its precompute started, is kept (local transcripts, 2.1.307–2.1.345: 28 of 28 full
+  compactions and 23 of 23 precomputed ones). After an automatic compaction the
   gate allowed (`last_trigger` `auto`), the log's next `gap` line must show `gap_entries` 0;
   anything else means a summary covered undumped work, through a moved cut or one written
   without a PreCompact hook. A manual `/compact` may show more, by design.
@@ -118,11 +118,16 @@ docs/roadmap.md                   # deferred and parked ideas
     ```
 
     `$COMPACT_GATE_HOME/log` must show `dump-done` with `end` `signal`, `allow-dumped` right after it,
-    `spinup-invoked`, and `gap_entries` 0. A 150K window compacts before the background precompute
-    would start (80% of the window), so it shows only full compactions. For a precompute and its swap
-    (`precomputed` true in the `gap` line), use 300K: stop at ~225K, type `/mf:dump`, then paste a
-    prompt of ~20K tokens that goes on with the task in small, slow steps. Also run
+    `spinup-invoked`, and `gap_entries` 0. That shows full compactions only: the precompute starts at
+    85% of the window less 20K, too close to the compaction (the window less 33K) to wait for a dump.
+    For precomputes use 500K and ~35 files of ~17K tokens: the log must show `wait`, `dump-done`, and
+    `allow-dumped` with `waited`, once per cycle, then `precomputed` true in the `gap` line. Also run
     `claude plugin validate plugins/compactgate`.
+
+- While a `cg` hook waits on a precompute, two facts about Claude Code carry the design, both observed
+  on 2.1.345 only: the hook runs in the background until the compaction point, where the session
+  blocks on it, and the summary covers the conversation as of the hook's _start_. If the second ever
+  changed, `gap_entries` would stop being 0.
 
 - Nothing checks the root README's prose, layout tree or license paragraph:
   grep it on every plugin or skill change.

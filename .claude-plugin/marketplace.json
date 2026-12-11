@@ -116,7 +116,7 @@
         {
             "name": "cg",
             "source": "./plugins/compactgate",
-            "description": "cg: compact-gate, one command hook that gives long sessions mf's rhythm around Claude Code's automatic compaction — it asks Claude to run /mf:dump before it and holds the compaction until a dump comes right before what its summary covers, with a short top-up when work came after the dump (forcing it at 940K tokens), keeps the turn going after a dump it asked for mid-task, and has /mf:spinup run after it, or after a /compact a recent dump covers. Installing it is the opt-in. Needs mf; Linux and macOS, python3 3.10+; no skills.",
+            "description": "cg: compact-gate, one command hook that gives long sessions mf's rhythm around Claude Code's automatic compaction — it asks Claude to run /mf:dump the moment Claude Code starts precomputing the summary, keeps the precompute waiting until the dump has ended, so that the fast swap loses nothing undumped, and holds a full compaction until a dump comes right before it (forcing it at 940K tokens), keeps the turn going after a dump it asked for mid-task, and has /mf:spinup run after it, or after a /compact a recent dump covers. Installing it is the opt-in. Needs mf; Linux and macOS, python3 3.10+; no skills.",
             "category": "productivity",
             "keywords": ["cg", "compaction", "auto-compact", "memory", "mindfunnel", "command-hooks"]
         }
