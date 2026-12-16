@@ -13,3 +13,6 @@ __pycache__/
 
 # Claude Code lays its API typings into a function-hook plugin it loads from disk.
 plugins/*/.claude-plugin/types/
+
+# Deferred work kept as patches, outside history: ccsci latex-markdown (TeX <-> Markdown <-> PDF).
+/patches/

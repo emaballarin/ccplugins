@@ -3,6 +3,12 @@
 All notable changes to the `ccsci` plugin are documented here.
 This project adheres to [Semantic Versioning](https://semver.org/).
 
+## 0.10.5 — 2026-12-16
+
+Housekeeping: version moved alongside `cg` 0.4.2. No skill logic changed. The
+`latex-markdown` skill (LaTeX ↔ Markdown ↔ PDF) is deferred and not part of this
+release.
+
 ## 0.10.4 — 2026-12-02
 
 Housekeeping — coordinated marketplace version alignment alongside the `mf`
