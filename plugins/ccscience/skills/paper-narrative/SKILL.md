@@ -24,7 +24,7 @@ import it by absolute path in a Bash `python` heredoc (zero import-time side
 effects, no deps):
 
 ```bash
-python3 - <<'PY'
+PYTHONSAFEPATH=1 python3 - <<'PY'
 import importlib.util
 K = "${CLAUDE_SKILL_DIR}/kernel.py"
 spec = importlib.util.spec_from_file_location("pn_kernel", K)
@@ -33,6 +33,14 @@ spec.loader.exec_module(k)
 print([n for n in dir(k) if not n.startswith("_")])
 PY
 ```
+
+Run the Python that is already there: in a project with an `.envrc`,
+`PYTHONSAFEPATH=1 direnv exec . python3 - <<'PY'`; otherwise `python3` as shown.
+`PYTHONSAFEPATH=1` keeps the working folder off `sys.path`, so a file there
+named like a module (`secrets.py`, `json.py`) cannot run in place of the real
+one (Python 3.11+ honours it; older versions ignore it). If an import fails,
+stop, tell the user which package is missing and ask how they want it provided:
+never install it, and never build a temporary or project environment for it.
 
 The kernel is pure prompt/schema builders plus one validator
 (`paper_brief_schema`, `narrative_review_schema`, `derive_paper_brief_task`,

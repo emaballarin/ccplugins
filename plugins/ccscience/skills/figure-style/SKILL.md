@@ -14,8 +14,16 @@ plotting._
 ## Loading the kernel
 
 The helpers live in `kernel.py` next to this file. It is not auto-injected —
-import it in each Bash `python` heredoc (each run is a fresh process), then
-call helpers as `k.apply_figure_style()`, `k.panel_crops(fig)`, …:
+import it in each Bash heredoc, `PYTHONSAFEPATH=1 python3 - <<'PY'` (each run is
+a fresh process), then call helpers as `k.apply_figure_style()`,
+`k.panel_crops(fig)`, …. Run the Python that is already there: in a project
+with an `.envrc`, `PYTHONSAFEPATH=1 direnv exec . python3 - <<'PY'`; otherwise
+`python3`. `PYTHONSAFEPATH=1` keeps the working folder off `sys.path`, so a
+file there named like a module (`secrets.py`, `json.py`) cannot run in place of
+the real one (Python 3.11+ honours it; older versions ignore it). The kernel
+needs matplotlib (and pillow for the crops); if an import fails, stop, tell the
+user which package is missing and ask how they want it provided: never install
+it, and never build a temporary or project environment for it. Load it so:
 
 ```python
 import importlib.util
@@ -28,7 +36,12 @@ spec.loader.exec_module(k)
 frameless legends and 300-dpi output. The plotting helpers are `focal_palette`,
 `bar_with_points`, `strip_with_median`, `end_of_line_labels`, `panel_letter`,
 `set_frame`, `goodness_arrow` and `two_tier_label`; `panel_crops` returns the
-per-panel crop boxes the QA loop uses.
+per-panel crop boxes the QA loop uses. The comparator colours `focal_palette`
+returns keep WCAG 2.x's 3:1 contrast on white and the annotation grey
+(`META_GREY`) 4.5:1; `bar_with_points` and `strip_with_median` leave NaN out as
+missing and seed their jitter (`seed=0`), so a re-run draws the same figure;
+`goodness_arrow` points the way its text says (`better=` overrides);
+`end_of_line_labels` labels the last finite point, the same step on a log axis.
 
 ## §0 Scope
 

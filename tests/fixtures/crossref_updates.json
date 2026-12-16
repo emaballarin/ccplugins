@@ -1,0 +1,740 @@
+{
+ "_recorded": "GET https://api.crossref.org/works/<DOI>, 2026-12-16, each message trimmed to the fields the ccsci kernels read",
+ "works": {
+  "10.1126/science.1094515": {
+   "DOI": "10.1126/science.1094515",
+   "type": "journal-article",
+   "title": [
+    "Evidence of a Pluripotent Human Embryonic Stem Cell Line Derived from a Cloned Blastocyst"
+   ],
+   "author": [
+    {
+     "given": "Woo Suk",
+     "family": "Hwang"
+    },
+    {
+     "given": "Young June",
+     "family": "Ryu"
+    },
+    {
+     "given": "Jong Hyuk",
+     "family": "Park"
+    },
+    {
+     "given": "Eul Soon",
+     "family": "Park"
+    },
+    {
+     "given": "Eu Gene",
+     "family": "Lee"
+    },
+    {
+     "given": "Ja Min",
+     "family": "Koo"
+    },
+    {
+     "given": "Hyun Yong",
+     "family": "Jeon"
+    },
+    {
+     "given": "Byeong Chun",
+     "family": "Lee"
+    },
+    {
+     "given": "Sung Keun",
+     "family": "Kang"
+    },
+    {
+     "given": "Sun Jong",
+     "family": "Kim"
+    },
+    {
+     "given": "Curie",
+     "family": "Ahn"
+    },
+    {
+     "given": "Jung Hye",
+     "family": "Hwang"
+    },
+    {
+     "given": "Ky Young",
+     "family": "Park"
+    },
+    {
+     "given": "Jose B.",
+     "family": "Cibelli"
+    },
+    {
+     "given": "Shin Yong",
+     "family": "Moon"
+    }
+   ],
+   "container-title": [
+    "Science"
+   ],
+   "published": {
+    "date-parts": [
+     [
+      2004,
+      3,
+      12
+     ]
+    ]
+   },
+   "issued": {
+    "date-parts": [
+     [
+      2004,
+      3,
+      12
+     ]
+    ]
+   },
+   "volume": "303",
+   "issue": "5664",
+   "page": "1669-1674",
+   "ISSN": [
+    "0036-8075",
+    "1095-9203"
+   ],
+   "publisher": "American Association for the Advancement of Science (AAAS)",
+   "updated-by": [
+    {
+     "DOI": "10.1126/science.1124926",
+     "type": "retraction",
+     "label": "Retraction",
+     "source": "retraction-watch",
+     "updated": {
+      "date-parts": [
+       [
+        2006,
+        1,
+        20
+       ]
+      ]
+     }
+    },
+    {
+     "DOI": "10.1126/science.1124185",
+     "type": "expression_of_concern",
+     "label": "Expression of concern",
+     "source": "retraction-watch",
+     "updated": {
+      "date-parts": [
+       [
+        2006,
+        1,
+        6
+       ]
+      ]
+     }
+    }
+   ]
+  },
+  "10.1016/S0140-6736(97)11096-0": {
+   "DOI": "10.1016/s0140-6736(97)11096-0",
+   "type": "journal-article",
+   "title": [
+    "RETRACTED: Ileal-lymphoid-nodular hyperplasia, non-specific colitis, and pervasive developmental disorder in children"
+   ],
+   "author": [
+    {
+     "given": "AJ",
+     "family": "Wakefield"
+    },
+    {
+     "given": "SH",
+     "family": "Murch"
+    },
+    {
+     "given": "A",
+     "family": "Anthony"
+    },
+    {
+     "given": "J",
+     "family": "Linnell"
+    },
+    {
+     "given": "DM",
+     "family": "Casson"
+    },
+    {
+     "given": "M",
+     "family": "Malik"
+    },
+    {
+     "given": "M",
+     "family": "Berelowitz"
+    },
+    {
+     "given": "AP",
+     "family": "Dhillon"
+    },
+    {
+     "given": "MA",
+     "family": "Thomson"
+    },
+    {
+     "given": "P",
+     "family": "Harvey"
+    },
+    {
+     "given": "A",
+     "family": "Valentine"
+    },
+    {
+     "given": "SE",
+     "family": "Davies"
+    },
+    {
+     "given": "JA",
+     "family": "Walker-Smith"
+    }
+   ],
+   "container-title": [
+    "The Lancet"
+   ],
+   "published": {
+    "date-parts": [
+     [
+      1998,
+      2
+     ]
+    ]
+   },
+   "issued": {
+    "date-parts": [
+     [
+      1998,
+      2
+     ]
+    ]
+   },
+   "volume": "351",
+   "issue": "9103",
+   "page": "637-641",
+   "ISSN": [
+    "0140-6736"
+   ],
+   "publisher": "Elsevier BV",
+   "updated-by": [
+    {
+     "DOI": "10.1016/s0140-6736(04)15715-2",
+     "type": "correction",
+     "label": "Correction",
+     "source": "retraction-watch",
+     "updated": {
+      "date-parts": [
+       [
+        2004,
+        3,
+        6
+       ]
+      ]
+     }
+    },
+    {
+     "DOI": "10.1016/s0140-6736(10)60175-4",
+     "type": "retraction",
+     "label": "Retraction",
+     "source": "retraction-watch",
+     "updated": {
+      "date-parts": [
+       [
+        2010,
+        2,
+        6
+       ]
+      ]
+     }
+    }
+   ]
+  },
+  "10.1126/science.1124926": {
+   "DOI": "10.1126/science.1124926",
+   "type": "journal-article",
+   "title": [
+    "Editorial Retraction"
+   ],
+   "author": [
+    {
+     "given": "Donald",
+     "family": "Kennedy"
+    }
+   ],
+   "container-title": [
+    "Science"
+   ],
+   "published": {
+    "date-parts": [
+     [
+      2006,
+      1,
+      20
+     ]
+    ]
+   },
+   "issued": {
+    "date-parts": [
+     [
+      2006,
+      1,
+      20
+     ]
+    ]
+   },
+   "volume": "311",
+   "issue": "5759",
+   "page": "335-335",
+   "ISSN": [
+    "0036-8075",
+    "1095-9203"
+   ],
+   "publisher": "American Association for the Advancement of Science (AAAS)",
+   "update-to": [
+    {
+     "DOI": "10.1126/science.1112286",
+     "type": "retraction",
+     "label": "Retraction",
+     "source": "retraction-watch",
+     "updated": {
+      "date-parts": [
+       [
+        2006,
+        1,
+        20
+       ]
+      ]
+     }
+    },
+    {
+     "DOI": "10.1126/science.1094515",
+     "type": "retraction",
+     "label": "Retraction",
+     "source": "retraction-watch",
+     "updated": {
+      "date-parts": [
+       [
+        2006,
+        1,
+        20
+       ]
+      ]
+     }
+    }
+   ]
+  },
+  "10.1016/j.adengl.2021.11.027": {
+   "DOI": "10.1016/j.adengl.2021.11.027",
+   "type": "journal-article",
+   "title": [
+    "WITHDRAWN: RF - Should Striae be Considered a Predisposing Factor for Koebner Phenomenon in Psoriasis?"
+   ],
+   "author": [
+    {
+     "given": "C.",
+     "family": "Cuenca-Barrales"
+    },
+    {
+     "given": "J.C.",
+     "family": "Ruiz-Carrascosa"
+    },
+    {
+     "given": "R.",
+     "family": "Ruiz-Villaverde"
+    }
+   ],
+   "container-title": [
+    "Actas Dermo-Sifiliográficas (English Edition)"
+   ],
+   "published": {
+    "date-parts": [
+     [
+      2021,
+      11
+     ]
+    ]
+   },
+   "issued": {
+    "date-parts": [
+     [
+      2021,
+      11
+     ]
+    ]
+   },
+   "ISSN": [
+    "1578-2190"
+   ],
+   "publisher": "Elsevier BV",
+   "update-to": [
+    {
+     "DOI": "10.1016/j.adengl.2021.11.027",
+     "type": "withdrawal",
+     "label": "Withdrawal",
+     "source": "publisher",
+     "updated": {
+      "date-parts": [
+       [
+        2021,
+        11,
+        29
+       ]
+      ]
+     }
+    }
+   ],
+   "updated-by": [
+    {
+     "DOI": "10.1016/j.adengl.2021.11.027",
+     "type": "withdrawal",
+     "label": "Withdrawal",
+     "source": "publisher",
+     "updated": {
+      "date-parts": [
+       [
+        2021,
+        11,
+        29
+       ]
+      ]
+     }
+    }
+   ]
+  },
+  "10.1016/j.asr.2025.03.045": {
+   "DOI": "10.1016/j.asr.2025.03.045",
+   "type": "journal-article",
+   "title": [
+    "REMOVED: Short-term ocean tidal parameters estimated from high-rate buoy GNSS data"
+   ],
+   "author": [
+    {
+     "given": "Zhifan",
+     "family": "Yan"
+    },
+    {
+     "given": "Jinyun",
+     "family": "Guo"
+    },
+    {
+     "given": "Maosheng",
+     "family": "Zhou"
+    },
+    {
+     "given": "Jingwen",
+     "family": "Zong"
+    }
+   ],
+   "container-title": [
+    "Advances in Space Research"
+   ],
+   "published": {
+    "date-parts": [
+     [
+      2025,
+      6
+     ]
+    ]
+   },
+   "issued": {
+    "date-parts": [
+     [
+      2025,
+      6
+     ]
+    ]
+   },
+   "volume": "75",
+   "issue": "11",
+   "page": "7960-7970",
+   "ISSN": [
+    "0273-1177"
+   ],
+   "publisher": "Elsevier BV",
+   "update-to": [
+    {
+     "DOI": "10.1016/j.asr.2025.03.045",
+     "type": "removal",
+     "label": "Removal",
+     "source": "publisher",
+     "updated": {
+      "date-parts": [
+       [
+        2025,
+        6,
+        1
+       ]
+      ]
+     }
+    }
+   ],
+   "updated-by": [
+    {
+     "DOI": "10.1016/j.asr.2025.10.008",
+     "type": "erratum",
+     "label": "Erratum",
+     "source": "publisher",
+     "updated": {
+      "date-parts": [
+       [
+        2025,
+        12,
+        1
+       ]
+      ]
+     }
+    },
+    {
+     "DOI": "10.1016/j.asr.2025.03.045",
+     "type": "removal",
+     "label": "Removal",
+     "source": "publisher",
+     "updated": {
+      "date-parts": [
+       [
+        2025,
+        6,
+        1
+       ]
+      ]
+     }
+    }
+   ]
+  },
+  "10.1016/j.lungcan.2003.10.006": {
+   "DOI": "10.1016/j.lungcan.2003.10.006",
+   "type": "journal-article",
+   "title": [
+    "Recoverin as a paraneoplastic antigen in lung cancer: the occurrence of anti-recoverin autoantibodies in sera and recoverin in tumors"
+   ],
+   "author": [
+    {
+     "given": "Alexandr V",
+     "family": "Bazhin"
+    },
+    {
+     "given": "Marina S",
+     "family": "Savchenko"
+    },
+    {
+     "given": "Olga N",
+     "family": "Shifrina"
+    },
+    {
+     "given": "Sofia A",
+     "family": "Demoura"
+    },
+    {
+     "given": "Svetlana Yu",
+     "family": "Chikina"
+    },
+    {
+     "given": "Gabriele",
+     "family": "Jaques"
+    },
+    {
+     "given": "Eugenia A",
+     "family": "Kogan"
+    },
+    {
+     "given": "Alexandr G",
+     "family": "Chuchalin"
+    },
+    {
+     "given": "Pavel P",
+     "family": "Philippov"
+    }
+   ],
+   "container-title": [
+    "Lung Cancer"
+   ],
+   "published": {
+    "date-parts": [
+     [
+      2004,
+      5
+     ]
+    ]
+   },
+   "issued": {
+    "date-parts": [
+     [
+      2004,
+      5
+     ]
+    ]
+   },
+   "volume": "44",
+   "issue": "2",
+   "page": "193-198",
+   "ISSN": [
+    "0169-5002"
+   ],
+   "publisher": "Elsevier BV",
+   "updated-by": [
+    {
+     "DOI": "10.1016/j.lungcan.2026.109332",
+     "type": "expression_of_concern",
+     "label": "Expression of concern",
+     "source": "publisher",
+     "updated": {
+      "date-parts": [
+       [
+        2026,
+        2,
+        13
+       ]
+      ]
+     }
+    },
+    {
+     "DOI": "10.1016/j.lungcan.2026.109332",
+     "type": "expression_of_concern",
+     "label": "Expression of concern",
+     "source": "publisher",
+     "updated": {
+      "date-parts": [
+       [
+        2026,
+        5,
+        1
+       ]
+      ]
+     }
+    }
+   ]
+  },
+  "10.29328/journal.jcmhs.1001023": {
+   "DOI": "10.29328/journal.jcmhs.1001023",
+   "type": "journal-article",
+   "title": [
+    "Association Between Internet Gaming Disorder And Attention Deficit Hyperactivity Disorder: A Narrative Review"
+   ],
+   "author": [
+    {
+     "given": "Hanin",
+     "family": "Bumozah"
+    },
+    {
+     "given": "Donna",
+     "family": "Alabdulbaqi"
+    }
+   ],
+   "container-title": [
+    "Journal of Community Medicine and Health Solutions"
+   ],
+   "published": {
+    "date-parts": [
+     [
+      2022,
+      12,
+      1
+     ]
+    ]
+   },
+   "issued": {
+    "date-parts": [
+     [
+      2022,
+      12,
+      1
+     ]
+    ]
+   },
+   "volume": "3",
+   "issue": "1",
+   "page": "069-075",
+   "ISSN": [
+    "2833-5333"
+   ],
+   "publisher": "Heighten Science Publications Corporation",
+   "update-to": [
+    {
+     "DOI": "10.29328/journal.jcmhs.1001023",
+     "type": "partial_retraction",
+     "label": "Partial retraction",
+     "source": "publisher",
+     "updated": {
+      "date-parts": [
+       [
+        2022,
+        12,
+        1
+       ]
+      ]
+     }
+    }
+   ],
+   "updated-by": [
+    {
+     "DOI": "10.29328/journal.jcmhs.1001023",
+     "type": "partial_retraction",
+     "label": "Partial retraction",
+     "source": "publisher",
+     "updated": {
+      "date-parts": [
+       [
+        2022,
+        12,
+        1
+       ]
+      ]
+     }
+    }
+   ]
+  },
+  "10.1145/3292500.3330701": {
+   "DOI": "10.1145/3292500.3330701",
+   "type": "proceedings-article",
+   "title": [
+    "Optuna"
+   ],
+   "author": [
+    {
+     "given": "Takuya",
+     "family": "Akiba"
+    },
+    {
+     "given": "Shotaro",
+     "family": "Sano"
+    },
+    {
+     "given": "Toshihiko",
+     "family": "Yanase"
+    },
+    {
+     "given": "Takeru",
+     "family": "Ohta"
+    },
+    {
+     "given": "Masanori",
+     "family": "Koyama"
+    }
+   ],
+   "container-title": [
+    "Proceedings of the 25th ACM SIGKDD International Conference on Knowledge Discovery &amp; Data Mining"
+   ],
+   "published": {
+    "date-parts": [
+     [
+      2019,
+      7,
+      25
+     ]
+    ]
+   },
+   "issued": {
+    "date-parts": [
+     [
+      2019,
+      7,
+      25
+     ]
+    ]
+   },
+   "page": "2623-2631",
+   "publisher": "ACM"
+  }
+ }
+}

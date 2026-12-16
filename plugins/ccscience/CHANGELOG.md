@@ -3,6 +3,59 @@
 All notable changes to the `ccsci` plugin are documented here.
 This project adheres to [Semantic Versioning](https://semver.org/).
 
+## 0.10.6 — 2026-12-16
+
+Bug fixes, each with a regression test that fails on 0.10.5.
+
+- **Retractions missed.** Crossref marks a retracted paper on its own record (`updated-by`), which
+  `verify_dois` never read: Hwang 2004 came back clean, and Wakefield 1998 was caught only by its title.
+  `retracted` now covers retraction, partial retraction, withdrawal and removal; new `concern` (an
+  expression of concern: flagged, the paper stands), `updates` and `notice_for`. bib-audit reports the same,
+  and re-reads the marks of cached entries every 30 days, in batches and always fresh from Crossref; a
+  failed or offline re-check says so.
+- **bib-audit ignored an entry's own DOI.** It stripped the DOI (and any identifier in a URL) before the
+  lookup, so every entry was found by title. DOIs are now read first and checked at the agency that
+  registered them (Crossref, DataCite, else doi.org), and arXiv, PMLR, JMLR, NeurIPS and OpenReview ids in a
+  URL steer the lookup; the cache keeps every entry's identifiers, whatever the outcome and across a rules
+  change, so a re-run (and `recheck`) uses them again. A DataCite record settles only an entry no other
+  source knows, after every other check, and never rewrites it, also when given on review. A lookup that met
+  a failure (a refusal other than a 404, a challenge page in any kind of answer or in the HTTP cache, an
+  empty or plain-text JSON answer, a server or network error, a failed batch, or an offline cache miss)
+  leaves its entry unchecked and uncached; an entry that fails on two runs in a row goes to the review
+  queue, naming the source, and a later success clears the count. A failure never overwrites an entry
+  already settled in the cache. Name evidence or a journal authority that fails is retried on the next run,
+  and after two runs in a row the entry is cached without it, with a notice. A paper's title in an arXiv
+  feed is never read as a challenge page, and a byte-order mark before BibTeX is accepted. Caches re-audit
+  once.
+- **`resolve_published` took the wrong record.** arXiv 1706.03762 "resolved" to a re-upload on another
+  preprint server, and a look-alike title could match. A candidate must now be a published version with the
+  same title (after normalising case, accents, LaTeX, markup, punctuation and spacing, Crossref's subtitle
+  joined; ø, ł, ß, æ and the like transliterated) and first author; a record lacking a title or authors never resolves. Sources that failed are listed
+  in a new `resolver_errors`, a refused Semantic Scholar key included.
+- **A planted module ran.** `python3 - <<'PY'` recipes put the working folder first on `sys.path`, so a
+  `secrets.py` or `json.py` there ran in place of the real module. Every recipe now sets
+  `PYTHONSAFEPATH=1`.
+- **No installs.** No recipe runs `uv run`, `pip install` or `npm install` any more: they run the Python at
+  hand (`direnv exec . python3`, else `python3`) and ask when a package is missing. `uv run` also wrote
+  `.venv` and `uv.lock` into any project it ran in. Semantic Scholar is asked only with `S2_API_KEY`
+  (keyless calls answer 429).
+- **figure-style:** the "lower is better" arrow pointed up. Each verdict now pairs with the nearest
+  direction word in its clause, in either order ("lower = better", "the lower, the better", "error at higher
+  resolution (lower is better)", "better when lower"); text naming no direction still points up; a direction
+  and a verdict that pair in no clause raise (pass `better=`); a NaN made a bar's mean NaN and put an end-
+  of-line label at y = NaN (and log axes stepped wrongly); jitter was unseeded; `end_of_line_labels` now
+  raises on a series with no finite point; the meta grey, the comparator grey and the ordinal ramp failed
+  contrast on white (now 4.95:1, 3.23:1, and 3.23:1 upwards). Visible change: muted colours, `base_colors`
+  you pass included, are darkened to 3:1 on white.
+- **figure-composer:** panels were saved 1 px short on about a third of widths and then failed their own size
+  check; composites carried no dpi, so layout tools read them as 72 dpi.
+- **pdf-explore:** a missing or locked file gave an empty outline instead of an error, and a directory passed
+  as a file; non-UTF-8 file names raised; unknown token counts read as 0; assemble steps never reported
+  missing pages; and a page image already in `./.cache` was trusted, so a planted one was read as a render.
+  Cached renders are now verified before reuse.
+
+Install impact: none manual. pdf-explore caches re-render once; bib-audit caches re-audit once.
+
 ## 0.10.5 — 2026-12-16
 
 Housekeeping: version moved alongside `cg` 0.4.2. No skill logic changed. The

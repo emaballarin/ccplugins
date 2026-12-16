@@ -56,6 +56,14 @@ delimiter can never be forged out of untrusted page text), the
 fixed-width colgroup whatever attributes the renderer emits, and nothing else is
 touched).
 
+Two more files extend this tier. `test_kernel_rendering.py` covers the helpers that draw,
+compose or render (figure-style's arrow, NaN handling, end-of-line labels and contrast;
+figure-composer's exact panel size and dpi; pdf-explore's errors, cache and missing-page reports);
+each test skips where matplotlib or PIL is missing. `test_recipe_safety.py` runs every documented
+`python3` recipe with a planted `secrets.py` and `json.py` in the working folder, and checks that no
+recipe installs anything. Lookups against Crossref, doi.org and DataCite run on recorded responses in
+`tests/fixtures/`, never on the network.
+
 This tier earns its keep: writing it surfaced a live defect in `extract_dois`
 (a markdown-bolded DOI immediately before a full stop kept its asterisks),
 inherited from the Claude Science original and fixed in ccsci 0.7.0. The

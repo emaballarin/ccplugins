@@ -1988,3 +1988,1625 @@ def test_byline_name_conflicts_are_listed_again_on_a_cached_run(web, tmp_path):
 )
 def test_given_names_merge_only_initials_and_accents(a, b, merged):
     assert bibaudit._merge_given(a, b) == merged and bibaudit._merge_given(b, a) == merged
+
+
+# ── literature-review.verify_dois: what Crossref records about the work ─────
+# Crossref puts a retraction on the retracted paper's own record under
+# `updated-by`; `update-to` sits on the notice, or on the paper itself when the
+# publisher marks it in place (Elsevier's "WITHDRAWN:", "REMOVED:"). Records are
+# real responses, trimmed (tests/fixtures/crossref_updates.json).
+
+_CROSSREF_WORKS = u.load_json(u.REPO_ROOT / "tests" / "fixtures" / "crossref_updates.json")["works"]
+
+
+@pytest.fixture
+def crossref(monkeypatch):
+    """Answer `litrev_get` for api.crossref.org/works/<DOI> from the recorded
+    fixtures (a DOI not there is a Crossref miss); doi.org is never asked."""
+    import copy
+    import types
+    import urllib.parse
+
+    by_doi = {d.lower(): m for d, m in _CROSSREF_WORKS.items()}
+    overrides: dict[str, dict] = {}
+
+    def get(url, timeout=15, strict=False):
+        assert url.startswith("https://api.crossref.org/works/"), url
+        doi = urllib.parse.unquote(url.removeprefix("https://api.crossref.org/works/")).lower()
+        m = overrides.get(doi) or by_doi.get(doi)
+        return {"message": copy.deepcopy(m)} if m else None
+
+    monkeypatch.setattr(litrev, "litrev_get", get)
+    monkeypatch.setattr(litrev, "litrev_head", lambda url, timeout=10: 404)
+    monkeypatch.setattr(litrev, "time", types.SimpleNamespace(sleep=lambda s: None))  # the kernel's own binding
+    return overrides
+
+
+@pytest.mark.parametrize(
+    "doi",
+    [
+        "10.1126/science.1094515",  # Hwang 2004: retracted, title unchanged
+        "10.1016/S0140-6736(97)11096-0",  # Wakefield 1998: retracted, "RETRACTED:" title
+        "10.1016/j.adengl.2021.11.027",  # withdrawn in place
+        "10.1016/j.asr.2025.03.045",  # removed in place
+        "10.29328/journal.jcmhs.1001023",  # partially retracted in place
+    ],
+)
+def test_verify_dois_flags_a_work_that_must_not_be_cited_as_is(crossref, doi):
+    r = litrev.verify_dois([doi])[doi]
+    assert r["ok"] is True and r["retracted"] is True, r
+    assert any(x["type"] in ("retraction", "partial_retraction", "withdrawal", "removal") for x in r["updates"])
+
+
+def test_verify_dois_reads_updated_by_without_any_title_cue(crossref):
+    """The Hwang record has no "RETRACTED" in its title and no `update-to`:
+    `updated-by` alone must carry the verdict, with the notice it points at."""
+    doi = "10.1126/science.1094515"
+    r = litrev.verify_dois([doi])[doi]
+    assert r["retracted"] is True
+    assert {"type": "retraction", "doi": "10.1126/science.1124926"}.items() <= next(
+        x for x in r["updates"] if x["type"] == "retraction"
+    ).items()
+
+
+def test_verify_dois_reads_an_update_the_publisher_put_on_the_work_itself(crossref):
+    """A record that names itself in `update-to` is the work being updated, even
+    with `updated-by` and the title cue absent."""
+    doi = "10.1016/j.adengl.2021.11.027"
+    m = dict(_CROSSREF_WORKS[doi])
+    del m["updated-by"]
+    m["title"] = ["RF - Should Striae be Considered a Predisposing Factor"]
+    crossref[doi.lower()] = m
+    r = litrev.verify_dois([doi])[doi]
+    assert r["retracted"] is True and [x["type"] for x in r["updates"]] == ["withdrawal"]
+
+
+def test_verify_dois_keeps_an_expression_of_concern_apart_from_a_retraction(crossref):
+    """An expression of concern warns; it does not withdraw the paper."""
+    doi = "10.1016/j.lungcan.2003.10.006"
+    r = litrev.verify_dois([doi])[doi]
+    assert r["retracted"] is False and r["concern"] is True
+    assert [x["type"] for x in r["updates"]] == ["expression_of_concern"], "one notice, listed once"
+
+
+def test_verify_dois_names_a_notice_as_a_notice_not_as_a_retracted_work(crossref):
+    doi = "10.1126/science.1124926"  # the editorial retraction of the Hwang papers
+    r = litrev.verify_dois([doi])[doi]
+    assert r["retracted"] is False and r["updates"] == []
+    assert {(x["type"], x["doi"]) for x in r["notice_for"]} == {
+        ("retraction", "10.1126/science.1094515"),
+        ("retraction", "10.1126/science.1112286"),
+    }
+
+
+def test_verify_dois_passes_a_clean_record(crossref):
+    doi = "10.1145/3292500.3330701"
+    r = litrev.verify_dois([doi])[doi]
+    assert r["ok"] is True and r["retracted"] is False and r["concern"] is False
+    assert r["updates"] == [] and r["notice_for"] == []
+
+
+def test_semantic_scholar_is_asked_only_with_a_key_and_never_gets_the_contact(monkeypatch):
+    """Keyless Semantic Scholar calls answer 429 (CHANGELOG 0.9.0; re-probed
+    2026-12-16: 6 of 6). Without S2_API_KEY the resolver must not spend a
+    request and a retry on it; with one, the key rides in `x-api-key`, never in
+    the URL, and the contact address stays with Crossref and doi.org."""
+    import email.message
+    import io
+    import json
+    import urllib.error
+
+    seen = []
+
+    def urlopen(req, timeout=None):
+        seen.append(req)
+        if "x-api-key" not in {k.lower() for k in req.headers}:
+            raise urllib.error.HTTPError(req.full_url, 429, "Too Many Requests", email.message.Message(), None)
+        return io.BytesIO(json.dumps({"externalIds": {"DOI": "10.5555/published"}}).encode())
+
+    monkeypatch.setattr(litrev.urllib.request, "urlopen", urlopen)
+    monkeypatch.setenv("LITREVIEW_CONTACT_EMAIL", "someone@example.org")
+    monkeypatch.delenv("S2_API_KEY", raising=False)
+    assert litrev._s2_published_doi("1706.03762") is None
+    assert seen == [], "a keyless request went to Semantic Scholar"
+
+    monkeypatch.setenv("S2_API_KEY", "k3y")
+    assert litrev._s2_published_doi("1706.03762") == "10.5555/published"
+    (req,) = seen
+    headers = {k.lower(): v for k, v in req.header_items()}
+    assert headers["x-api-key"] == "k3y" and "k3y" not in req.full_url
+    assert "someone@example.org" not in headers.get("user-agent", "")
+
+
+# ── bib-audit: a retracted or withdrawn work is reported ────────────────────
+
+
+def test_crossref_record_carries_the_updates_on_the_work():
+    rec = bibaudit._crossref_record(_CROSSREF_WORKS["10.1126/science.1094515"])
+    kinds = {(x["type"], x["doi"]) for x in rec["extra"]["updates"]}
+    assert ("retraction", "10.1126/science.1124926") in kinds
+    assert ("expression_of_concern", "10.1126/science.1124185") in kinds
+    notice = bibaudit._crossref_record(_CROSSREF_WORKS["10.1126/science.1124926"])
+    assert notice["extra"]["updates"] == [], "a notice's `update-to` is about other works"
+
+
+def _hwang_web(web):
+    """Crossref knows the Hwang 2004 paper (retracted 2006) and Science's name."""
+    return web([
+        ("api.crossref.org/journals/0036-8075/works", {"message": {"items": [{"container-title": ["Science"]}]}}),
+        ("api.crossref.org/works?", {"message": {"items": [_CROSSREF_WORKS["10.1126/science.1094515"]]}}),
+    ])
+
+
+_HWANG_BIB = (
+    "@article{h, author = {Hwang, Woo Suk and Ryu, Young June and Park, Jong Hyuk and others},"
+    " title = {Evidence of a Pluripotent Human Embryonic Stem Cell Line Derived from a Cloned Blastocyst},"
+    " journal = {Science}, year = 2004, volume = 303, number = 5664, pages = {1669--1674},"
+    " doi = {10.1126/science.1094515}}\n"
+)
+
+
+def test_audit_reports_a_retracted_work_and_again_on_a_cached_run(web, tmp_path):
+    _hwang_web(web)
+    bib = tmp_path / "refs.bib"
+    bib.write_text(_HWANG_BIB)
+    first = bibaudit.audit(bib, run_tidy=False, run_validate=False)
+    second = bibaudit.audit(bib, run_tidy=False, run_validate=False)
+
+    def flagged(summary):
+        return [x for n in summary["notices"] for x in n["notices"] if x.startswith("retracted")]
+
+    assert flagged(first) and "10.1126/science.1124926" in flagged(first)[0], first["notices"]
+    assert second["status"] == {"cached": 1} and flagged(second) == flagged(first)
+    assert any("expression of concern" in x for n in first["notices"] for x in n["notices"])
+
+
+# ── pdf-explore: inputs, cache keys, outline errors, assembly gaps, cache trust ──
+
+
+@pytest.mark.parametrize("helper", ["pdf_pages", "pdf_images", "pdf_tables", "pdf_outline"])
+def test_pdf_helpers_refuse_a_directory_and_write_nothing(monkeypatch, tmp_path, helper):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "folder.pdf").mkdir()
+    kwargs = {"mode": "image"} if helper == "pdf_pages" else {}
+    with pytest.raises(IsADirectoryError, match="not a file"):
+        getattr(pdfx, helper)(str(tmp_path / "folder.pdf"), **kwargs)
+    assert not (tmp_path / ".cache").exists(), "a cache was created for a directory"
+
+
+@pytest.mark.parametrize("helper", ["pdf_pages", "pdf_images", "pdf_tables", "pdf_outline"])
+def test_pdf_helpers_raise_for_a_missing_file(monkeypatch, tmp_path, helper):
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(FileNotFoundError):
+        getattr(pdfx, helper)(str(tmp_path / "absent.pdf"))
+
+
+def test_pdf_cache_dirs_take_a_file_name_that_is_not_utf8(monkeypatch, tmp_path):
+    import hashlib
+    import os
+
+    monkeypatch.chdir(tmp_path)
+    try:
+        odd = tmp_path / os.fsdecode(b"paper-\xff.pdf")
+        odd.write_bytes(b"%PDF-1.4\n")
+    except (OSError, UnicodeError):
+        pytest.skip("this file system refuses non-UTF-8 names")
+    work = pdfx.pdf_work_dir(str(odd), "scan")
+    assert os.path.isdir(work) and os.fsencode(str(odd)) == bytes(odd)
+
+    plain = tmp_path / "paper.pdf"
+    plain.write_bytes(b"%PDF-1.4\n")
+    sha8 = hashlib.sha1(str(plain).encode()).hexdigest()[:8]
+    assert os.path.basename(os.path.dirname(os.path.dirname(pdfx.pdf_work_dir(str(plain), "scan")))).startswith(
+        sha8 + "-"
+    ), "the cache key of a valid name must not change (existing caches stay valid)"
+
+
+class _LockedPdfium:
+    """Stands in for pypdfium2 where it is not installed: opening any file fails
+    the way PDFium reports a password-protected one (pypdfium2 5.15.2)."""
+
+    class PdfiumError(RuntimeError):
+        pass
+
+    def PdfDocument(self, path, password=None):
+        raise self.PdfiumError("Failed to load document (PDFium: Incorrect password error).")
+
+
+def test_pdf_outline_reports_a_locked_file_instead_of_no_outline(monkeypatch, tmp_path):
+    import sys
+
+    locked = tmp_path / "locked.pdf"
+    locked.write_bytes(b"%PDF-1.4\n")
+    monkeypatch.setitem(sys.modules, "pypdfium2", _LockedPdfium())
+    with pytest.raises(ValueError, match="password"):
+        pdfx.pdf_outline(str(locked))
+
+
+def test_pdf_outline_without_a_parser_says_so_instead_of_no_outline(monkeypatch, tmp_path):
+    import sys
+
+    doc = tmp_path / "doc.pdf"
+    doc.write_bytes(b"%PDF-1.4\n")
+    monkeypatch.setitem(sys.modules, "pypdfium2", None)
+    monkeypatch.setitem(sys.modules, "fitz", None)
+    with pytest.raises(ImportError, match="pypdfium2"):
+        pdfx.pdf_outline(str(doc))
+
+
+def _parsed(n):
+    return [{"page": p, "text": f"text {p}", "n_chars": 6, "image_path": None} for p in range(1, n + 1)]
+
+
+def test_assemble_helpers_name_the_pages_no_subagent_returned(monkeypatch, capsys):
+    monkeypatch.setattr(pdfx, "pdf_pages", lambda path, mode="auto", pages=None, dpi=100, cache=True: _parsed(4))
+    scan = pdfx.pdf_scan_assemble("doc.pdf", [{"page": 1, "score": 0.9}, {"page": 3, "score": 0.1}])
+    assert scan["missing_pages"] == [2, 4]
+    mapped = pdfx.pdf_map_assemble("doc.pdf", [{"page": 2, "text": "x"}])
+    assert mapped["missing_pages"] == [1, 3, 4]
+    rows = pdfx.pdf_extract_assemble([{"page": 1, "data": {}}], path="doc.pdf")
+    assert [(r["page"], bool(r["error"])) for r in rows] == [(1, False), (2, True), (3, True), (4, True)]
+    pdfx.pdf_outline_assemble([{"page": 1, "section_headings": ["1 Intro"]}], n_pages=3)
+    assert "2, 3" in capsys.readouterr().out
+
+
+def test_pdf_scan_cost_does_not_report_unseen_tokens_as_zero(monkeypatch):
+    monkeypatch.setattr(pdfx, "pdf_pages", lambda path, mode="auto", pages=None, dpi=100, cache=True: _parsed(2))
+    usage = pdfx.pdf_scan_cost(pdfx.pdf_scan_assemble("doc.pdf", [{"page": 1, "score": 1}]))
+    assert usage["input_tokens"] is None and usage["output_tokens"] is None and usage["n_calls"] == 1
+    rows = pdfx.pdf_scan_cost(pdfx.pdf_extract_assemble([{"page": 1, "data": {}}, {"page": 2, "error": "x"}]))
+    assert rows == {"input_tokens": None, "output_tokens": None, "n_calls": 2, "n_errors": 1}
+
+
+def test_pdf_work_files_never_write_through_a_planted_symlink(monkeypatch, tmp_path):
+    import os
+
+    monkeypatch.chdir(tmp_path)
+    doc = tmp_path / "doc.pdf"
+    doc.write_bytes(b"%PDF-1.4\n")
+    victim = tmp_path / "victim.txt"
+    victim.write_text("precious")
+    work = pdfx.pdf_work_dir(str(doc), "scan")
+    os.symlink(victim, os.path.join(work, "p0001_0001.txt"))
+    _hdr, p_open, p_close, _qo, _qc = pdfx.pdf_prompt_blocks("x")
+    (item,) = pdfx._pdf_prepare_items(str(doc), _parsed(1), "scan", p_open, p_close, 1, 100)
+    assert victim.read_text() == "precious"
+    assert not os.path.islink(item["text_file"])
+    with open(item["text_file"]) as fh:
+        assert "text 1" in fh.read()
+
+
+def test_a_cached_file_is_ours_only_when_this_kernel_wrote_it(monkeypatch, tmp_path):
+    """The trust check behind every reused render: a file planted under a cache
+    name, a symlink, or a file edited after it was written is not ours."""
+    import os
+
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
+    d = tmp_path / "cache"
+    d.mkdir()
+    planted = d / "p001.png"
+    planted.write_bytes(b"planted")
+    assert not pdfx._pdf_trusted(str(planted))
+    ours = d / "p002.png"
+    pdfx._pdf_store(str(ours), b"rendered")
+    assert pdfx._pdf_trusted(str(ours))
+    ours.write_bytes(b"edited")
+    assert not pdfx._pdf_trusted(str(ours))
+    pdfx._pdf_store(str(ours), b"rendered")
+    os.replace(ours, d / "moved.png")
+    os.symlink(d / "moved.png", ours)
+    assert not pdfx._pdf_trusted(str(ours)), "a symlink is never ours"
+    key = tmp_path / "xdg" / "ccsci" / "pdf-explore.key"
+    assert key.exists() and (os.name != "posix" or (key.stat().st_mode & 0o077) == 0)
+
+
+# ── bib-audit: an entry's own DOI is looked up, at its registration agency ──
+# The audit strips DOIs from its output; it must read them before it does. Each
+# DOI goes to its registration agency (doi.org's doiRA lookup): Crossref,
+# DataCite, or — any other agency — doi.org's word that it exists.
+
+_RA = u.load_json(u.REPO_ROOT / "tests" / "fixtures" / "doi_agencies.json")
+
+
+def _doi_audit(web, tmp_path, bib_text, extra_routes=()):
+    """Audit one entry against recorded doiRA, Crossref and DataCite answers;
+    Crossref's bibliographic search finds nothing, so only the DOI can settle it."""
+    hwang = _CROSSREF_WORKS["10.1126/science.1094515"]
+    w = web([
+        *extra_routes,
+        *((f"doi.org/doiRA/{d}", body) for d, body in _RA["doiRA"].items()),
+        *((f"api.datacite.org/dois/{d}", body) for d, body in _RA["datacite"].items()),
+        ("api.crossref.org/journals/0036-8075/works", {"message": {"items": [{"container-title": ["Science"]}]}}),
+        ("api.crossref.org/works?filter=doi:10.1126/science.1094515", {"message": {"items": [hwang]}}),
+        ("api.crossref.org/works?", {"message": {"items": []}}),
+    ])
+    bib = tmp_path / "refs.bib"
+    bib.write_text(bib_text)
+    s = bibaudit.audit(bib, run_tidy=False, run_validate=False)
+    notes = [x for n in s["notices"] + s["queue"] for x in n["notices"]]
+    return s, notes, w.urls
+
+
+def test_audit_looks_an_entry_up_by_its_own_crossref_doi(web, tmp_path):
+    s, _notes, urls = _doi_audit(
+        web,
+        tmp_path,
+        "@article{h, author = {Hwang, Woo Suk and Ryu, Young June and Park, Jong Hyuk and others},"
+        " title = {Evidence of a pluripotent human embryonic stem cell line derived from a cloned blastocyst},"
+        " journal = {Science}, year = 2004, doi = {10.1126/science.1094515}}\n",
+    )
+    assert any("api.crossref.org/works?filter=doi:10.1126/science.1094515" in x for x in urls), "the DOI was never looked up"
+    assert not s["queue"] and set(s["status"]) <= {"verified", "corrected"}, s["status"]
+
+
+def test_audit_routes_a_datacite_doi_to_datacite_not_crossref(web, tmp_path):
+    s, notes, urls = _doi_audit(
+        web,
+        tmp_path,
+        "@misc{z, author = {Cartaxo, Samuel Jorge Marques and Saboia, Filipe Fonseca and Pereira, Cauane Soares"
+        " and Sousa, Joao Gabriel Pinheiro}, title = {{CaCO3-PINN}: A Standalone Process Simulator and {NumPy}"
+        " Inference Engine for Calcium Carbonate Crystallization Fouling}, year = 2026, howpublished = {Zenodo},"
+        " doi = {10.5281/zenodo.21221608}}\n",
+    )
+    assert any("api.datacite.org/dois/10.5281/zenodo.21221608" in x for x in urls), "DataCite was not asked"
+    assert not any("api.crossref.org/works?filter=doi:10.5281" in x for x in urls), "a DataCite DOI was sent to Crossref"
+    assert not any("crossref" in x.lower() for x in notes), notes
+    assert not s["queue"] and set(s["status"]) <= {"verified", "corrected"}, s["status"]
+
+
+def test_audit_flags_a_doi_that_names_another_work(web, tmp_path):
+    _s, notes, _urls = _doi_audit(
+        web,
+        tmp_path,
+        "@article{l, author = {LeCun, Yann and Bengio, Yoshua and Hinton, Geoffrey}, title = {Deep learning},"
+        " journal = {Nature}, year = 2015, doi = {10.1126/science.1094515}}\n",
+    )
+    assert any("belongs to another work" in x for x in notes), notes
+
+
+def test_audit_flags_a_doi_that_resolves_nowhere(web, tmp_path):
+    _s, notes, urls = _doi_audit(
+        web,
+        tmp_path,
+        "@article{n, author = {Doe, Jane}, title = {A paper that does not exist}, journal = {Nowhere},"
+        " year = 2020, doi = {10.9999/definitely-not-a-doi}}\n",
+    )
+    assert any("10.9999/definitely-not-a-doi" in x and "does not resolve" in x for x in notes), notes
+    assert not any("api.crossref.org/works?filter=doi:10.9999" in x for x in urls)
+
+
+def test_audit_takes_another_agencys_doi_on_doi_orgs_word(web, tmp_path):
+    _s, notes, urls = _doi_audit(
+        web,
+        tmp_path,
+        "@book{j, author = {Tanaka, Taro}, title = {A book registered with JaLC}, publisher = {NDL},"
+        " year = 1950, doi = {10.11501/3050478}}\n",
+    )
+    assert any("doi.org/doiRA/10.11501/3050478" in x for x in urls), "the agency was never asked"
+    assert not any("10.11501/3050478" in x for x in notes), notes
+    assert not any("api.crossref.org/works?filter=doi:10.11501" in x or "datacite.org/dois/10.11501" in x for x in urls)
+
+
+# ── literature-review.resolve_published: only a published version of the same work ──
+# Recorded lookups (tests/fixtures/resolve_published.json). The arXiv work's
+# OpenAlex locations include re-uploads of the preprint on another server
+# (Crossref posted-content), and a title search meets papers whose titles share
+# most words ("… In Speech Separation") or match exactly (a book chapter by
+# other authors). NeurIPS 2017 has no DOI, so the right answer is none.
+
+_RESOLVE = u.load_json(u.REPO_ROOT / "tests" / "fixtures" / "resolve_published.json")["responses"]
+_ATTENTION = {"title": "Attention Is All You Need", "arxiv": "1706.03762", "authors": ["Ashish Vaswani"], "year": 2017}
+
+
+@pytest.fixture
+def recorded(monkeypatch):
+    """Serve the kernel's lookups from the recorded responses; an unrecorded URL
+    is a miss. Returns the response table, which a test may edit."""
+    import copy
+
+    table = copy.deepcopy(_RESOLVE)
+
+    def get(url, timeout=15, strict=False):
+        return copy.deepcopy(table.get(url))
+
+    monkeypatch.setattr(litrev, "litrev_openalex_get", get)
+    monkeypatch.setattr(litrev, "litrev_get", get)
+    monkeypatch.setattr(litrev, "_http_text", lambda url, timeout=15, accept=None, strict=False: None)
+    monkeypatch.delenv("S2_API_KEY", raising=False)  # Semantic Scholar is never asked live
+    return table
+
+
+def test_resolve_published_does_not_take_a_reupload_of_the_preprint(recorded):
+    r = litrev.resolve_published(_ATTENTION)
+    assert not (r.get("doi") or "").startswith("10.65215/"), r
+    assert "resolved_from" not in r, f"resolved to {r.get('doi')} — no published version has a DOI"
+
+
+def test_resolve_published_does_not_take_a_paper_with_a_similar_title(recorded):
+    search = "https://api.openalex.org/works?search=Attention%20Is%20All%20You%20Need&per-page=5&select=doi,title,primary_location,locations"
+    arxiv_work = recorded[search]["results"][0]
+    arxiv_work["locations"] = [
+        loc for loc in arxiv_work["locations"] if "10.65215" not in (loc or {}).get("landing_page_url", "")
+    ]
+    r = litrev.resolve_published(_ATTENTION)
+    assert "resolved_from" not in r, f"resolved to {r.get('doi')}, another work"
+
+
+def test_resolve_published_still_finds_a_genuine_published_version(recorded):
+    r = litrev.resolve_published({
+        "title": "Deep Residual Learning for Image Recognition",
+        "arxiv_id": "1512.03385",
+        "authors": "Kaiming He; Xiangyu Zhang; Shaoqing Ren et al.",
+        "year": 2015,
+    })
+    assert r["doi"] == "10.1109/cvpr.2016.90" and r["resolved_from"] == "openalex" and r["arxiv_id"] == "1512.03385"
+
+
+_ZENODO_BIB = (
+    "@misc{z, author = {Cartaxo, Samuel Jorge Marques and Saboia, Filipe Fonseca and Pereira, Cauane Soares"
+    " and Sousa, Joao Gabriel Pinheiro}, title = {{CaCO3-PINN}: A Standalone Process Simulator and {NumPy}"
+    " Inference Engine for Calcium Carbonate Crystallization Fouling}, year = 2026, howpublished = {Zenodo},"
+    " doi = {10.5281/zenodo.21221608}}\n"
+)
+
+
+def _written(tmp_path):
+    """The audited entry's fields as the audit wrote them back."""
+    return bibaudit.parse_bib((tmp_path / "refs.bib").read_text())["entries"][0]["fields"]
+
+
+def test_a_datacite_record_that_agrees_settles_the_entry_as_written(web, tmp_path):
+    before = {k: v for k, v in bibaudit.parse_bib(_ZENODO_BIB)["entries"][0]["fields"].items() if k != "doi"}
+    s, notes, _urls = _doi_audit(web, tmp_path, _ZENODO_BIB)
+    assert s["status"] == {"verified": 1} and not s["queue"], (s["status"], notes)
+    assert _written(tmp_path) == before, "DataCite metadata was applied to the entry"
+
+
+def test_a_later_versions_year_on_datacite_is_never_applied(web, tmp_path):
+    import copy
+
+    later = copy.deepcopy(_RA["datacite"]["10.5281/zenodo.21221608"])
+    later["data"]["attributes"]["publicationYear"] = 2027
+    s, _notes, _urls = _doi_audit(
+        web, tmp_path, _ZENODO_BIB, extra_routes=[("api.datacite.org/dois/10.5281/zenodo.21221608", later)]
+    )
+    assert _written(tmp_path)["year"] == "2026"
+    assert s["status"] != {"verified": 1}, "a record of another year confirmed the entry"
+
+
+def test_a_doi_another_agency_holds_does_not_settle_the_entry(web, tmp_path):
+    s, _notes, _urls = _doi_audit(
+        web,
+        tmp_path,
+        "@article{j, author = {Tanaka, Taro}, title = {An article registered with JaLC}, journal = {Some Journal},"
+        " year = 1950, doi = {10.11501/3050478}}\n",
+    )
+    assert "verified" not in s["status"] and "corrected" not in s["status"], s["status"]
+
+
+# ── bib-audit: a DataCite DOI settles only an entry no source knows ─────────
+# Its confirmation may turn one outcome only — queued because no source knows
+# the entry — into verified, and never past a slot check, an identity failure,
+# a source outage, a mangled author list or a near-miss title.
+
+_ZENODO = "10.5281/zenodo.21221608"
+_ZENODO_AUTHORS = (
+    "Cartaxo, Samuel Jorge Marques and Saboia, Filipe Fonseca and Pereira, Cauane Soares"
+    " and Sousa, Joao Gabriel Pinheiro"
+)
+_ZENODO_TITLE = (
+    "{CaCO3-PINN}: A Standalone Process Simulator and {NumPy} Inference Engine for Calcium Carbonate"
+    " Crystallization Fouling"
+)
+
+
+def _cache_entries(summary):
+    import json
+    from pathlib import Path
+
+    return list(json.loads((Path(summary["state"]) / "cache.json").read_text())["entries"].values())
+
+
+def test_a_datacite_confirmation_is_recorded_without_datacites_metadata(web, tmp_path):
+    s, _notes, _urls = _doi_audit(web, tmp_path, _ZENODO_BIB)
+    (c,) = _cache_entries(s)
+    assert s["status"] == {"verified": 1} and c["confirmed_by"] == f"datacite:{_ZENODO}" and c["record"] == ""
+
+
+def test_datacite_does_not_override_a_journal_slot_held_by_another_work(web, tmp_path):
+    hwang = _CROSSREF_WORKS["10.1126/science.1094515"]
+    s, _notes, _urls = _doi_audit(
+        web,
+        tmp_path,
+        f"@article{{s, author = {{{_ZENODO_AUTHORS}}}, title = {{{_ZENODO_TITLE}}}, journal = {{Science}},"
+        f" year = 2026, volume = 303, pages = {{1669--1674}}, doi = {{{_ZENODO}}}}}\n",
+        extra_routes=[("query.bibliographic=Science 303 1669", {"message": {"items": [hwang]}})],
+    )
+    assert s["queue"] and "belongs to another work" in s["queue"][0]["problem"], s["queue"]
+    assert "verified" not in s["status"]
+
+
+def test_datacite_does_not_override_another_publication_of_the_work(web, tmp_path):
+    book = _cr_item(
+        "10.9999/a-book", "book", _ZENODO_TITLE.replace("{", "").replace("}", ""),
+        ["Samuel Jorge Marques Cartaxo", "Filipe Fonseca Saboia"], 2026,
+    )
+    s, _notes, _urls = _doi_audit(
+        web,
+        tmp_path,
+        f"@article{{o, author = {{{_ZENODO_AUTHORS}}}, title = {{{_ZENODO_TITLE}}}, journal = {{Some Journal}},"
+        f" year = 2026, doi = {{{_ZENODO}}}}}\n",
+        extra_routes=[("api.crossref.org/works?rows", {"message": {"items": [book]}})],
+    )
+    assert s["status"] == {"unconfirmed": 1}, s["status"]
+
+
+def test_datacite_does_not_settle_an_entry_whose_eprint_is_another_paper(web, tmp_path):
+    other = {
+        "id": "10.48550/arxiv.1706.03762",
+        "attributes": {
+            "titles": [{"title": "Attention Is All You Need"}],
+            "creators": [{"familyName": "Vaswani", "givenName": "Ashish"}],
+            "publicationYear": 2017,
+            "dates": [{"dateType": "Submitted", "date": "2017-06-12"}],
+        },
+    }
+    s, _notes, _urls = _doi_audit(
+        web,
+        tmp_path,
+        _ZENODO_BIB.replace("howpublished = {Zenodo},", "howpublished = {Zenodo}, eprint = {1706.03762}, archiveprefix = {arXiv},"),
+        extra_routes=[("doi:(10.48550/arxiv.1706.03762", {"data": [other]})],
+    )
+    assert "verified" not in s["status"], s["status"]
+    assert any("is another work" in x for q in s["queue"] for x in q["notices"]), s["queue"]
+
+
+def test_a_source_outage_never_lets_datacite_settle_an_entry(web, tmp_path, monkeypatch):
+    class CrossrefDown(bibaudit.Net):
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            self.down.add("api.crossref.org")
+
+    monkeypatch.setattr(bibaudit, "Net", CrossrefDown)
+    s, _notes, _urls = _doi_audit(web, tmp_path, _ZENODO_BIB)
+    assert s["status"] == {"unchecked": 1}, s["status"]
+    offline = bibaudit.audit(tmp_path / "refs.bib", run_tidy=False, run_validate=False, offline=True)
+    assert offline["status"] == {"unchecked": 1}, offline["status"]
+    assert not any(c.get("status") == "verified" for c in _cache_entries(offline))
+
+
+def test_datacite_does_not_settle_a_mangled_author_list(web, tmp_path):
+    import copy
+
+    rec = copy.deepcopy(_RA["datacite"][_ZENODO])
+    rec["data"]["attributes"]["creators"] = [
+        {"familyName": n, "givenName": "A.", "nameType": "Personal"} for n in ("Garnier", "Simon", "Ross", "Noam")
+    ]
+    s, _notes, _urls = _doi_audit(
+        web,
+        tmp_path,
+        _ZENODO_BIB.replace(_ZENODO_AUTHORS, "{Garnier} and {Simon} and {Ross} and {Noam}"),
+        extra_routes=[(f"api.datacite.org/dois/{_ZENODO}", rec)],
+    )
+    assert "verified" not in s["status"] and s["queue"], s["status"]
+
+
+def test_datacite_does_not_settle_on_a_near_miss_title(web, tmp_path):
+    s, _notes, _urls = _doi_audit(
+        web, tmp_path, _ZENODO_BIB.replace(" for Calcium Carbonate Crystallization Fouling", "")
+    )
+    assert "verified" not in s["status"], s["status"]
+
+
+def test_two_entries_sharing_a_concept_doi_in_different_years_stay_two(web, tmp_path):
+    s, _notes, _urls = _doi_audit(web, tmp_path, _ZENODO_BIB + _ZENODO_BIB.replace("{z,", "{z2,").replace("2026", "2025"))
+    assert s["entries_out"] == 2 and s["status"].get("verified") == 1, s["status"]
+
+
+def test_a_later_versions_year_never_reaches_the_cache(web, tmp_path):
+    import copy
+    import json
+
+    later = copy.deepcopy(_RA["datacite"][_ZENODO])
+    later["data"]["attributes"]["publicationYear"] = 2027
+    s, _notes, _urls = _doi_audit(web, tmp_path, _ZENODO_BIB, extra_routes=[(f"api.datacite.org/dois/{_ZENODO}", later)])
+    assert "2027" not in json.dumps(_cache_entries(s)) and _written(tmp_path)["year"] == "2026"
+
+
+def test_a_datacite_doi_given_on_review_confirms_but_never_rewrites(web, tmp_path):
+    """A review answer naming a DataCite DOI may confirm the entry, never rewrite
+    it: a record of another work leaves the entry queued as it was."""
+    _doi_audit(web, tmp_path, "@misc{w, author = {Nobody, A.}, title = {Some wrong title}, year = 2019, howpublished = {Zenodo}}\n")
+    bibaudit.resolve(tmp_path / "refs.bib", "w", doi=_ZENODO, note="the Zenodo record")
+    s = bibaudit.audit(tmp_path / "refs.bib", run_tidy=False, run_validate=False)
+    f = _written(tmp_path)
+    assert f["title"] == "Some wrong title" and f["author"] == "Nobody, A." and f["year"] == "2019", f
+    assert "verified" not in s["status"], s["status"]
+
+
+def test_a_datacite_doi_given_on_review_never_takes_a_later_versions_year(web, tmp_path):
+    import copy
+
+    later = copy.deepcopy(_RA["datacite"][_ZENODO])
+    later["data"]["attributes"]["publicationYear"] = 2027
+    route = [(f"api.datacite.org/dois/{_ZENODO}", later)]
+    _doi_audit(web, tmp_path, _ZENODO_BIB.replace(f", doi = {{{_ZENODO}}}", ""), extra_routes=route)
+    bibaudit.resolve(tmp_path / "refs.bib", "z", doi=_ZENODO, note="the concept record")
+    bibaudit.audit(tmp_path / "refs.bib", run_tidy=False, run_validate=False)
+    assert _written(tmp_path)["year"] == "2026"
+
+
+def test_a_new_version_naming_its_predecessor_is_not_a_notice():
+    """Crossref puts `new_version`/`new_edition` on the new work's `update-to`:
+    that work is not a notice about its predecessor."""
+    m = {
+        "DOI": "10.5555/v2",
+        "type": "journal-article",
+        "title": ["A work"],
+        "update-to": [{"DOI": "10.5555/v1", "type": "new_version", "updated": {"date-parts": [[2024, 1, 2]]}}],
+    }
+    assert litrev.crossref_updates(m)["notice_for"] == []
+    assert bibaudit.crossref_updates(m)[1] == []
+    m["update-to"][0]["type"] = "retraction"
+    assert litrev.crossref_updates(m)["notice_for"] and bibaudit.crossref_updates(m)[1]
+
+
+# ── bib-audit: cached entries' update marks are re-read every 30 days ───────
+# A paper retracted after its first audit must still be reported. Run 1 sees
+# the Hwang record as it stood before its retraction (the recorded one with its
+# update marks removed); run 2 sees it today.
+
+
+def _hwang_unretracted():
+    m = dict(_CROSSREF_WORKS["10.1126/science.1094515"])
+    del m["updated-by"]
+    return m
+
+
+def _hwang_routes(record):
+    return [
+        ("doi.org/doiRA/10.1126/science.1094515", _RA["doiRA"]["10.1126/science.1094515"]),
+        ("api.crossref.org/journals/0036-8075/works", {"message": {"items": [{"container-title": ["Science"]}]}}),
+        ("api.crossref.org/works?", {"message": {"items": [record]}}),
+    ]
+
+
+def _age_update_checks(summary, days):
+    """Backdate every cached entry's last update-mark check (removing it when
+    `days` is None: an entry cached before the field existed)."""
+    import datetime
+    import json
+    from pathlib import Path
+
+    path = Path(summary["state"]) / "cache.json"
+    cache = json.loads(path.read_text())
+    for c in cache["entries"].values():
+        if days is None:
+            c.pop("updates_checked", None)
+        else:
+            c["updates_checked"] = (datetime.date.today() - datetime.timedelta(days=days)).isoformat()
+    path.write_text(json.dumps(cache))
+
+
+def _first_audit(web, tmp_path):
+    web(_hwang_routes(_hwang_unretracted()))
+    bib = tmp_path / "refs.bib"
+    bib.write_text(_HWANG_BIB)
+    first = bibaudit.audit(bib, run_tidy=False, run_validate=False)
+    assert not any(x.startswith("retracted") for n in first["notices"] for x in n["notices"])
+    return bib, first
+
+
+@pytest.mark.parametrize("age", [31, None], ids=["checked-31-days-ago", "never-checked"])
+def test_a_retraction_after_the_first_audit_is_reported_once_due(web, tmp_path, age):
+    import datetime
+
+    bib, first = _first_audit(web, tmp_path)
+    _age_update_checks(first, age)
+    w = web(_hwang_routes(_CROSSREF_WORKS["10.1126/science.1094515"]))
+    second = bibaudit.audit(bib, run_tidy=False, run_validate=False)
+    assert second["status"] == {"cached": 1}
+    assert any(x.startswith("retracted") for n in second["notices"] for x in n["notices"]), second["notices"]
+    assert any("filter=doi:10.1126/science.1094515" in x for x in w.urls)
+    (c,) = _cache_entries(second)
+    assert c["updates_checked"] == datetime.date.today().isoformat()
+    assert any(x.startswith("retracted") for x in c["update_notices"])
+
+
+def test_a_recently_checked_entry_is_not_asked_again(web, tmp_path):
+    bib, first = _first_audit(web, tmp_path)
+    _age_update_checks(first, 3)
+    w = web(_hwang_routes(_CROSSREF_WORKS["10.1126/science.1094515"]))
+    second = bibaudit.audit(bib, run_tidy=False, run_validate=False)
+    assert second["status"] == {"cached": 1}
+    assert not any("api.crossref.org/works?filter" in x for x in w.urls), w.urls
+
+
+def test_a_failed_update_recheck_leaves_the_cache_as_it_was_and_says_so(web, tmp_path):
+    bib, first = _first_audit(web, tmp_path)
+    _age_update_checks(first, 31)
+    (before,) = _cache_entries(first)
+    web([r for r in _hwang_routes(None) if "api.crossref.org/works?" not in r[0]])  # Crossref answers 404
+    second = bibaudit.audit(bib, run_tidy=False, run_validate=False)
+    (after,) = _cache_entries(second)
+    assert after.get("updates_checked") == before.get("updates_checked")
+    assert after.get("update_notices") == before.get("update_notices")
+    assert second["update_recheck"]["failed"] == 1 and "retried next run" in second["update_recheck"]["note"]
+
+
+def test_an_offline_run_skips_the_update_recheck_and_says_so(web, tmp_path):
+    bib, first = _first_audit(web, tmp_path)
+    _age_update_checks(first, 31)
+    second = bibaudit.audit(bib, run_tidy=False, run_validate=False, offline=True)
+    assert second["update_recheck"]["due"] == 1 and "offline" in second["update_recheck"]["note"]
+
+
+def test_an_entry_without_a_crossref_doi_is_not_rechecked(web, tmp_path):
+    first, _notes, _urls = _doi_audit(web, tmp_path, _ZENODO_BIB)
+    _age_update_checks(first, None)
+    _s, _notes, urls = _doi_audit(web, tmp_path, (tmp_path / "refs.bib").read_text())
+    assert not any("api.crossref.org/works?filter" in x for x in urls), urls
+
+
+# ── round-2 review: resolve_published identity, notices, refusals, re-check age ──
+
+_HE = {
+    "title": "Deep Residual Learning for Image Recognition",
+    "arxiv_id": "1512.03385",
+    "authors": "Kaiming He; Xiangyu Zhang; Shaoqing Ren et al.",
+    "year": 2015,
+}
+
+
+def _cr_message(doi, title, family, year, kind="journal-article", **kw):
+    return {"message": {"DOI": doi, "type": kind, "title": [title], "author": [{"family": family}],
+                        "published": {"date-parts": [[year]]}, **kw}}
+
+
+def test_resolve_published_needs_the_same_title_not_a_similar_one(recorded):
+    """Same first author, title extended by a subtitle: another work."""
+    url = "https://api.crossref.org/works/10.1109/cvpr.2016.90"
+    recorded[url] = _cr_message("10.1109/cvpr.2016.90", "Deep Residual Learning for Image Recognition: A Survey", "He", 2016)
+    assert "resolved_from" not in litrev.resolve_published(_HE)
+
+
+def test_resolve_published_never_resolves_a_record_without_title_or_authors(recorded):
+    for missing in ("title", "authors"):
+        r = litrev.resolve_published({k: v for k, v in _HE.items() if k != missing})
+        assert "resolved_from" not in r, (missing, r)
+
+
+def test_resolve_published_rejects_a_notice_and_a_record_dated_before_the_preprint(recorded):
+    url = "https://api.crossref.org/works/10.1109/cvpr.2016.90"
+    base = _cr_message("10.1109/cvpr.2016.90", _HE["title"], "He", 2016)
+    recorded[url] = {"message": {**base["message"], "update-to": [{"DOI": "10.5555/x", "type": "retraction"}]}}
+    assert "resolved_from" not in litrev.resolve_published(_HE), "a notice was taken"
+    recorded[url] = _cr_message("10.1109/cvpr.2016.90", _HE["title"], "He", 2012)
+    assert "resolved_from" not in litrev.resolve_published(_HE), "a record from years before was taken"
+
+
+def test_resolve_published_skips_a_location_marked_as_a_submitted_version(recorded):
+    work = "https://api.openalex.org/works/doi:10.48550/arXiv.1512.03385?select=doi,title,primary_location,locations"
+    search = "https://api.openalex.org/works?search=Deep%20Residual%20Learning%20for%20Image%20Recognition&per-page=5&select=doi,title,primary_location,locations"
+    recorded[search] = {"results": []}
+    recorded[work] = {"doi": "https://doi.org/10.48550/arxiv.1512.03385", "title": _HE["title"], "locations": [
+        {"landing_page_url": "https://doi.org/10.1109/cvpr.2016.90", "version": "submittedVersion"}]}
+    assert "resolved_from" not in litrev.resolve_published(_HE)
+
+
+def test_resolve_published_reports_a_rejected_semantic_scholar_key(recorded, monkeypatch):
+    import email.message
+    import urllib.error
+
+    def urlopen(req, timeout=None):
+        raise urllib.error.HTTPError(req.full_url, 403, "Forbidden", email.message.Message(), None)
+
+    monkeypatch.setattr(litrev.urllib.request, "urlopen", urlopen)
+    monkeypatch.setenv("S2_API_KEY", "revoked")
+    r = litrev.resolve_published({**_ATTENTION, "arxiv_id": "1706.03762"})
+    assert any("Semantic Scholar" in x and "403" in x for x in r.get("resolver_errors", [])), r
+
+
+def test_a_notice_titled_retracted_is_not_itself_retracted(crossref):
+    doi = "10.5555/notice"
+    crossref[doi] = {"DOI": doi, "type": "journal-article", "title": ["RETRACTED: A paper about something"],
+                     "update-to": [{"DOI": "10.5555/paper", "type": "retraction"}]}
+    r = litrev.verify_dois([doi])[doi]
+    assert r["retracted"] is False and r["notice_for"]
+
+
+def test_bib_audit_reads_the_publishers_retracted_title_when_marks_are_missing():
+    m = {"DOI": "10.5555/p", "type": "journal-article", "title": ["RETRACTED: A paper"]}
+    assert bibaudit.update_notices(bibaudit._crossref_record(m))[0].startswith("retracted")
+    m["update-to"] = [{"DOI": "10.5555/other", "type": "retraction"}]
+    assert bibaudit.update_notices(bibaudit._crossref_record(m)) == [], "a notice titled so is not pulled"
+
+
+def test_changes_md_lists_a_retracted_work_in_its_own_section(web, tmp_path):
+    from pathlib import Path
+
+    _hwang_web(web)
+    bib = tmp_path / "refs.bib"
+    bib.write_text(_HWANG_BIB)
+    s = bibaudit.audit(bib, run_tidy=False, run_validate=False)
+    text = (Path(s["state"]) / "changes.md").read_text()
+    section = text.split("### Retracted, withdrawn or under an expression of concern", 1)
+    assert len(section) == 2 and "retracted:" in section[1].split("###", 1)[0], text
+
+
+def test_a_failed_url_counts_as_missed_for_every_entry_that_asks_it():
+    """The memo answers a second asker of a URL that failed: it must learn the
+    failure too, or one of two entries on a DOI settles as if Crossref answered."""
+    net = bibaudit.Net()
+    net.down.add("api.crossref.org")
+    for _ in range(2):
+        net.begin()
+        net.get("https://api.crossref.org/works?filter=doi:10.5555/x")
+        assert net.missed()
+
+
+def test_a_refusal_that_is_not_a_404_leaves_the_entry_unchecked(web, tmp_path, monkeypatch):
+    import email.message
+    import urllib.error
+
+    w = web([("api.crossref.org/works?rows", {"message": {"items": []}})])
+
+    def refusing(req, timeout=None):
+        if "api.crossref.org/works?" in req.full_url:
+            raise urllib.error.HTTPError(req.full_url, 403, "Forbidden", email.message.Message(), None)
+        return w(req, timeout)
+
+    monkeypatch.setattr(bibaudit.urllib.request, "urlopen", refusing)
+    bib = tmp_path / "refs.bib"
+    bib.write_text("@article{x, author = {Doe, Jane}, title = {A paper behind a bot wall}, journal = {J}, year = 2020}\n")
+    s = bibaudit.audit(bib, run_tidy=False, run_validate=False)
+    assert s["status"] == {"unchecked": 1}, s["status"]
+
+
+def test_marks_read_from_the_http_cache_are_dated_by_their_age(web, tmp_path):
+    import datetime
+    import json
+    import time
+
+    routes = _hwang_routes(_CROSSREF_WORKS["10.1126/science.1094515"])
+    web(routes)
+    url = "https://api.crossref.org/works?filter=doi:10.1126/science.1094515&rows=40"
+    path = bibaudit.Net()._cache_path(url)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    body = json.dumps({"message": {"items": [_CROSSREF_WORKS["10.1126/science.1094515"]]}})
+    path.write_text(json.dumps({"t": time.time() - 20 * 86400, "url": url, "body": body}))
+    bib = tmp_path / "refs.bib"
+    bib.write_text(_HWANG_BIB)
+    (c,) = _cache_entries(bibaudit.audit(bib, run_tidy=False, run_validate=False))
+    assert c["updates_checked"] == (datetime.date.today() - datetime.timedelta(days=20)).isoformat()
+
+
+def test_a_doi_another_agency_holds_is_not_due_for_a_crossref_recheck(web, tmp_path):
+    _doi_audit(web, tmp_path, _ZENODO_BIB)
+    _s, _notes, urls = _doi_audit(web, tmp_path, (tmp_path / "refs.bib").read_text())
+    assert not any("doi.org/doiRA" in x for x in urls), "doi.org asked again about a DataCite DOI"
+    offline = bibaudit.audit(tmp_path / "refs.bib", run_tidy=False, run_validate=False, offline=True)
+    assert offline["update_recheck"]["due"] == 0
+
+
+def test_identifiers_in_a_url_are_read_before_the_url_is_stripped(web, tmp_path):
+    w = web([])
+    bib = tmp_path / "refs.bib"
+    bib.write_text(
+        "@misc{a, author = {Vaswani, Ashish}, title = {Attention Is All You Need}, year = 2017,"
+        " url = {https://arxiv.org/abs/1706.03762}}\n"
+    )
+    bibaudit.audit(bib, run_tidy=False, run_validate=False)
+    assert any("10.48550/arxiv.1706.03762" in x for x in w.urls), "the arXiv id in the URL was never looked up"
+
+
+# ── round 3: a lookup that met any failure settles nothing ──────────────────
+
+
+def _refusing(web, monkeypatch, routes, refuse, html=False, code=403):
+    """Install `routes`, then refuse (HTTP `code`, or a bot-wall HTML page) every
+    URL that contains one of the `refuse` fragments."""
+    import email.message
+    import io
+    import urllib.error
+
+    w = web(routes)
+
+    def urlopen(req, timeout=None):
+        if any(fr in req.full_url for fr in refuse):
+            if html:
+
+                class _Page(io.BytesIO):
+                    headers = email.message.Message()
+
+                return _Page(b"<!DOCTYPE html><html><body>Checking your browser</body></html>")
+            raise urllib.error.HTTPError(req.full_url, code, "Refused", email.message.Message(), None)
+        return w(req, timeout)
+
+    monkeypatch.setattr(bibaudit.urllib.request, "urlopen", urlopen)
+    return w
+
+
+def _clear_http_cache():
+    import shutil
+
+    shutil.rmtree(bibaudit.Net().cache_dir / "http", ignore_errors=True)
+
+
+def test_a_refusal_leaves_any_outcome_unchecked_and_uncached(web, tmp_path, monkeypatch):
+    _refusing(web, monkeypatch, [], ["http"])
+    bib = tmp_path / "refs.bib"
+    bib.write_text("@book{b, author = {Doe, Jane}, title = {A Book No Index Holds}, publisher = {P}, year = 1990}\n")
+    first = bibaudit.audit(bib, run_tidy=False, run_validate=False)
+    second = bibaudit.audit(bib, run_tidy=False, run_validate=False)
+    assert first["status"] == {"unchecked": 1}, first["status"]
+    # never settled, so never cached: the second run looks it up again, fails again, and queues it
+    assert second["status"] == {"queued": 1} and "two runs in a row" in second["queue"][0]["problem"], second
+
+
+def test_a_memoised_search_that_failed_leaves_every_asker_unchecked(web, tmp_path, monkeypatch):
+    _refusing(web, monkeypatch, [], ["api.crossref.org/works?rows"])
+    entry = "@article{%s, author = {Doe, Jane}, title = {A paper behind a wall}, journal = {J}, year = 2020}\n"
+    bib = tmp_path / "refs.bib"
+    bib.write_text(entry % "a" + entry % "b")
+    s = bibaudit.audit(bib, run_tidy=False, run_validate=False)
+    assert s["status"] == {"unchecked": 2}, s["status"]
+
+
+def test_a_failed_prefetch_leaves_its_entry_unchecked(web, tmp_path, monkeypatch):
+    _refusing(
+        web,
+        monkeypatch,
+        [
+            ("doi.org/doiRA/10.1126/science.1094515", _RA["doiRA"]["10.1126/science.1094515"]),
+            ("api.crossref.org/works?rows", {"message": {"items": []}}),
+        ],
+        ["works?filter=doi:10.1126"],
+    )
+    bib = tmp_path / "refs.bib"
+    bib.write_text(_HWANG_BIB)
+    s = bibaudit.audit(bib, run_tidy=False, run_validate=False)
+    assert s["status"] == {"unchecked": 1}, s["status"]
+
+
+def test_a_bot_wall_page_is_a_refusal_not_an_answer(web, tmp_path, monkeypatch):
+    _refusing(web, monkeypatch, [], ["api.crossref.org/works?rows"], html=True)
+    bib = tmp_path / "refs.bib"
+    bib.write_text("@article{x, author = {Doe, Jane}, title = {A paper behind a bot wall}, journal = {J}, year = 2020}\n")
+    s = bibaudit.audit(bib, run_tidy=False, run_validate=False)
+    assert s["status"] == {"unchecked": 1}, s["status"]
+
+
+def test_the_agency_of_a_datacite_doi_is_remembered_from_its_first_audit(web, tmp_path):
+    _doi_audit(web, tmp_path, _ZENODO_BIB)
+    _clear_http_cache()
+    _s, _notes, urls = _doi_audit(web, tmp_path, (tmp_path / "refs.bib").read_text())
+    assert not any("doi.org/doiRA" in x for x in urls), urls
+
+
+def test_the_agency_found_by_a_recheck_is_remembered(web, tmp_path):
+    import json
+    from pathlib import Path
+
+    first, _notes, _urls = _doi_audit(web, tmp_path, _ZENODO_BIB)
+    path = Path(first["state"]) / "cache.json"
+    cache = json.loads(path.read_text())
+    for c in cache["entries"].values():
+        c.pop("doi_ra", None)  # a cache written before the field existed
+    path.write_text(json.dumps(cache))
+    _clear_http_cache()
+    _s, _notes, urls = _doi_audit(web, tmp_path, (tmp_path / "refs.bib").read_text())
+    assert any("doi.org/doiRA" in x for x in urls), "the re-check never asked which agency holds the DOI"
+    _clear_http_cache()
+    _s, _notes, urls = _doi_audit(web, tmp_path, (tmp_path / "refs.bib").read_text())
+    assert not any("doi.org/doiRA" in x for x in urls), "the agency was asked again"
+
+
+def test_a_doi_not_yet_registered_is_asked_about_again():
+    assert bibaudit._doi_ra_for({"ids": {"doi": "10.9999/x"}}, {"ra": {"10.9999/x": "none"}}) is None
+    assert bibaudit._doi_ra_for({"ids": {"doi": "10.9999/x"}}, {"ra": {"10.9999/x": "datacite"}}) == "datacite"
+
+
+def test_the_agency_kept_is_that_of_the_doi_the_cache_keeps():
+    """The cache keeps the record's DOI; the agency must be that DOI's, not the
+    entry's own (a Zenodo DOI on an entry matched to a record with another DOI)."""
+    res = {"record": {"source": "dblp", "doi": "10.1145/x"}, "ids": {"doi": "10.5281/zenodo.1"}}
+    pre = {"ra": {"10.5281/zenodo.1": "datacite"}}
+    assert bibaudit._doi_ra_for(res, pre) is None
+    assert bibaudit._doi_ra_for({**res, "record": {"source": "crossref", "doi": "10.1145/x"}}, pre) == "crossref"
+
+
+def test_a_recheck_reads_crossref_afresh_even_when_this_run_already_read_the_doi(web, tmp_path):
+    """A due cached entry and a new entry on the same DOI: the new one's lookup
+    reads a 20-day-old HTTP-cache copy, the re-check must still read Crossref now."""
+    import json
+    import time
+
+    bib, first = _first_audit(web, tmp_path)
+    _age_update_checks(first, 31)
+    url = "https://api.crossref.org/works?filter=doi:10.1126/science.1094515&rows=40"
+    path = bibaudit.Net()._cache_path(url)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    stale = json.dumps({"message": {"items": [_hwang_unretracted()]}})
+    path.write_text(json.dumps({"t": time.time() - 20 * 86400, "url": url, "body": stale}))
+    web(_hwang_routes(_CROSSREF_WORKS["10.1126/science.1094515"]))
+    bib.write_text(bib.read_text() + _HWANG_BIB.replace("{h,", "{h2,").replace("year = 2004", "year = 2004, note = {again}"))
+    second = bibaudit.audit(bib, run_tidy=False, run_validate=False)
+    assert any(x.startswith("retracted") for n in second["notices"] for x in n["notices"]), second["notices"]
+
+
+def _crossref_answer(recorded, doi, message):
+    recorded[f"https://api.crossref.org/works/{doi}"] = {"message": {"DOI": doi, "type": "journal-article", **message}}
+
+
+@pytest.mark.parametrize(
+    "title, authors, message",
+    [
+        (r"Schr\"odinger Cats in Vivo", r"Schr\"{o}dinger, Erwin",
+         {"title": ["Schrödinger cats in vivo"], "author": [{"family": "Schrödinger"}]}),
+        ("In vivo imaging & analysis", "Jane Doe",
+         {"title": ["<i>In vivo</i> imaging &amp; analysis"], "author": [{"family": "Doe"}]}),
+        ("Deep Learning: A Primer", "Jane Doe",
+         {"title": ["Deep Learning"], "subtitle": ["A Primer"], "author": [{"family": "Doe"}]}),
+    ],
+    ids=["latex-accents", "crossref-markup", "crossref-subtitle"],
+)
+def test_the_same_title_survives_accents_markup_and_subtitles(recorded, title, authors, message):
+    _crossref_answer(recorded, "10.5555/a", message)
+    assert litrev._is_published_version("10.5555/a", title, authors, None)
+
+
+def test_a_record_without_title_or_authors_asks_no_source(monkeypatch):
+    """Nothing could show a candidate to be its work, so nothing is looked up."""
+
+    def no_call(*a, **k):
+        raise AssertionError("a source was asked")
+
+    for name in ("litrev_openalex_get", "litrev_get", "_http_text", "_s2_published_doi"):
+        monkeypatch.setattr(litrev, name, no_call)
+    assert "resolved_from" not in litrev.resolve_published({"arxiv_id": "1512.03385"})
+    assert "resolved_from" not in litrev.resolve_published({"title": "Deep Residual Learning", "arxiv_id": "1512.03385"})
+
+
+# ── round 4: transliteration, every failure tracked and reported ────────────
+
+
+@pytest.mark.parametrize(
+    "latex, unicode",
+    [
+        (r"S{\o}rensen, Jens", "Sørensen"),
+        (r"{\L}ukasiewicz, Jan", "Łukasiewicz"),
+        (r"Gau{\ss}, Carl", "Gauß"),
+        (r"{\AA}str{\"o}m, Karl", "Åström"),
+        (r"{\AE}sop, A.", "Æsop"),
+        (r"{\oe}uvre, B.", "Œuvre"),
+        ("Dordevic, C.", "Đorđević"),
+        ("Thorsson, D.", "Þórsson"),
+    ],
+)
+def test_names_match_across_latex_and_letters_unicode_does_not_decompose(recorded, latex, unicode):
+    _crossref_answer(recorded, "10.5555/n", {"title": ["A title"], "author": [{"family": unicode}]})
+    assert litrev._is_published_version("10.5555/n", "A title", latex, None)
+
+
+def test_a_crossref_subtitle_is_joined_unless_the_title_already_has_it_as_words(recorded):
+    _crossref_answer(recorded, "10.5555/s", {"title": ["Neural Networks"], "subtitle": ["Net"], "author": [{"family": "Doe"}]})
+    assert litrev._is_published_version("10.5555/s", "Neural Networks: Net", "Jane Doe", None)
+
+
+def test_resolve_published_reports_a_network_failure(recorded, monkeypatch):
+    import urllib.error
+
+    def down(*a, **k):
+        raise urllib.error.URLError("unreachable")
+
+    monkeypatch.setattr(litrev, "_openalex_published_dois", down)
+    r = litrev.resolve_published(_HE)
+    assert any(x.startswith("openalex: URLError") for x in r.get("resolver_errors", [])), r
+    monkeypatch.setattr(litrev, "_openalex_published_dois", lambda *a, **k: ["10.5555/c"])
+    monkeypatch.setattr(litrev, "_is_published_version", lambda *a, **k: (_ for _ in ()).throw(OSError("reset")))
+    r = litrev.resolve_published(_HE)
+    assert any("checking 10.5555/c: OSError" in x for x in r.get("resolver_errors", [])), r
+
+
+_ARXIV_ATTENTION = {
+    "id": "10.48550/arxiv.1706.03762",
+    "attributes": {
+        "titles": [{"title": "Attention Is All You Need"}],
+        "creators": [{"familyName": "Vaswani", "givenName": "Ashish"}],
+        "publicationYear": 2017,
+        "dates": [{"dateType": "Submitted", "date": "2017-06-12"}],
+    },
+}
+_ARXIV_BIB = "@misc{v, author = {Vaswani, Ashish}, title = {Attention Is All You Need}, year = 2017, eprint = {%s}, archiveprefix = {arXiv}}\n"
+
+
+def _audit_text(tmp_path, text, **kw):
+    bib = tmp_path / "refs.bib"
+    bib.write_text(text)
+    return bibaudit.audit(bib, run_tidy=False, run_validate=False, **kw)
+
+
+def test_a_failed_semantic_scholar_batch_leaves_its_entry_unchecked(web, tmp_path, monkeypatch):
+    _refusing(
+        web,
+        monkeypatch,
+        [("doi:(10.48550/arxiv.1706.03762", {"data": [_ARXIV_ATTENTION]})],
+        ["api.semanticscholar.org"],
+        code=400,  # a 403 is a refused key: dropped, and the source is then best-effort
+    )
+    monkeypatch.setenv("S2_API_KEY", "k")
+    s = _audit_text(tmp_path, _ARXIV_BIB % "1706.03762")
+    assert s["status"] == {"unchecked": 1}, s["status"]
+
+
+def test_a_failed_openalex_name_batch_keeps_the_entry_out_of_the_cache(web, tmp_path, monkeypatch):
+    _refusing(web, monkeypatch, _hwang_routes(_CROSSREF_WORKS["10.1126/science.1094515"]), ["api.openalex.org"])
+    first = _audit_text(tmp_path, _HWANG_BIB)
+    second = bibaudit.audit(tmp_path / "refs.bib", run_tidy=False, run_validate=False)
+    assert "cached" not in second["status"], (first["status"], second["status"])
+    assert any("name evidence not read" in x for n in first["notices"] for x in n["notices"])
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["doiRA", "datacite", "arxiv-bare", "arxiv-pinned", "comma-doi"],
+)
+def test_every_batched_prefetch_failure_reaches_its_entry(web, tmp_path, monkeypatch, case):
+    comma = "10.1002/abc,def"
+    setups = {
+        "doiRA": (_hwang_routes(_CROSSREF_WORKS["10.1126/science.1094515"]), ["doi.org/doiRA"], _HWANG_BIB),
+        "datacite": ([("doi.org/doiRA/" + _ZENODO, _RA["doiRA"][_ZENODO])], ["api.datacite.org/dois/10.5281"], _ZENODO_BIB),
+        "arxiv-bare": ([], ["api.datacite.org/dois?query=doi", "api.datacite.org/dois/10.48550"], _ARXIV_BIB % "1706.03762"),
+        "arxiv-pinned": ([], ["export.arxiv.org/api/query?id_list"], _ARXIV_BIB % "1706.03762v5"),
+        "comma-doi": (
+            [("doi.org/doiRA/10.1002", [{"DOI": comma, "RA": "Crossref"}])],
+            ["api.crossref.org/works/10.1002"],
+            (
+                "@article{c, author = {Doe, Jane}, title = {A paper with a comma DOI}, journal = {J}, year = 1997,"
+                f" doi = {{{comma}}}}}\n"
+            ),
+        ),
+    }
+    routes, refuse, bib = setups[case]
+    _refusing(web, monkeypatch, routes, refuse)
+    s = _audit_text(tmp_path, bib)
+    assert s["status"] == {"unchecked": 1}, (case, s["status"])
+
+
+def test_a_challenge_page_where_xml_was_asked_is_no_answer_and_never_cached(web, tmp_path, monkeypatch):
+    _refusing(web, monkeypatch, [], ["export.arxiv.org/api/query?id_list"], html=True)
+    s = _audit_text(tmp_path, _ARXIV_BIB % "1706.03762v5")
+    assert s["status"] == {"unchecked": 1}, s["status"]
+    url_cached = list((bibaudit.Net().cache_dir / "http").glob("*.json"))
+    assert not any("export.arxiv.org" in p.read_text() for p in url_cached)
+
+
+@pytest.mark.parametrize(
+    "expect, body, blocked",
+    [
+        ("html", "<html><head><title>Just a moment...</title></head><body>cf-chl</body></html>", True),
+        ("html", "<html><head><title>JMLR Volume 23</title></head><body>papers</body></html>", False),
+        ("bibtex", "<!DOCTYPE html><html>denied</html>", True),
+        ("bibtex", "@inproceedings{a, title={x}}", False),
+        ("xml", "<!doctype html><html></html>", True),
+        ("xml", "<?xml version='1.0'?><feed></feed>", False),
+    ],
+)
+def test_challenge_pages_are_told_from_content(expect, body, blocked):
+    assert bibaudit._challenge(body, False, expect) is blocked
+
+
+def test_an_offline_run_never_caches_an_outcome_that_needed_the_network(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "http-cache"))
+    s = _audit_text(tmp_path, "@book{b, author = {Doe, Jane}, title = {A Book}, publisher = {P}, year = 1990}\n", offline=True)
+    assert s["status"] == {"unchecked": 1}, s["status"]
+    assert not [c for c in _cache_entries(s) if c.get("status") != "unchecked"]
+
+
+# ── round 5: real failures reach resolver_errors; settled records survive failures ──
+
+
+def test_every_source_failure_reaches_resolver_errors_through_the_real_helpers(monkeypatch):
+    """No stubbed helper: every request fails at the network, and every source
+    that was asked must say so."""
+    import urllib.error
+
+    def unreachable(req, timeout=None):
+        raise urllib.error.URLError("network unreachable")
+
+    monkeypatch.setattr(litrev.urllib.request, "urlopen", unreachable)
+    monkeypatch.setenv("S2_API_KEY", "k")
+    r = litrev.resolve_published(_HE)
+    sources = {x.split(":", 1)[0] for x in r.get("resolver_errors", [])}
+    assert sources == {"openalex", "arxiv", "crossref", "semanticscholar"}, r.get("resolver_errors")
+    assert "resolved_from" not in r
+
+
+def test_a_candidate_check_that_fails_at_the_network_is_reported(monkeypatch):
+    """OpenAlex (recorded) offers the CVPR DOI; checking it at Crossref fails at
+    the network, through the real `litrev_get`."""
+    import copy
+    import urllib.error
+
+    monkeypatch.setattr(litrev, "litrev_openalex_get", lambda url, timeout=15, strict=False: copy.deepcopy(_RESOLVE.get(url)))
+
+    def unreachable(req, timeout=None):
+        raise urllib.error.URLError("reset")
+
+    monkeypatch.setattr(litrev.urllib.request, "urlopen", unreachable)
+    monkeypatch.delenv("S2_API_KEY", raising=False)
+    r = litrev.resolve_published(_HE)
+    assert any(x.startswith("openalex: checking 10.1109/cvpr.2016.90:") and "api.crossref.org" in x
+               for x in r.get("resolver_errors", [])), r.get("resolver_errors")
+
+
+
+def _hwang_doi_only_routes():
+    """Hwang reachable by its DOI only: Crossref's search finds nothing."""
+    return [
+        ("doi.org/doiRA/10.1126/science.1094515", _RA["doiRA"]["10.1126/science.1094515"]),
+        ("api.crossref.org/journals/0036-8075/works", {"message": {"items": [{"container-title": ["Science"]}]}}),
+        ("api.crossref.org/works?filter=doi:10.1126/science.1094515", {"message": {"items": [_CROSSREF_WORKS["10.1126/science.1094515"]]}}),
+        ("api.crossref.org/works?", {"message": {"items": []}}),
+    ]
+
+
+def test_a_failed_relookup_never_destroys_a_settled_record(web, tmp_path, monkeypatch):
+    first, _notes, _urls = _doi_audit(web, tmp_path, _ZENODO_BIB)
+    (settled,) = _cache_entries(first)
+    _refusing(web, monkeypatch, [], ["api.datacite.org", "sparql.dblp.org"])
+    second = bibaudit.audit(tmp_path / "refs.bib", run_tidy=False, run_validate=False, recheck=True)
+    (kept,) = _cache_entries(second)
+    assert second["status"] == {"unchecked": 1}
+    assert {k: v for k, v in kept.items() if k != "unchecked"} == settled and kept["unchecked"]
+    third, _notes, _urls = _doi_audit(web, tmp_path, (tmp_path / "refs.bib").read_text())
+    assert third["status"] == {"cached": 1}, third["status"]
+
+
+def test_a_recheck_of_an_audited_bib_uses_the_dois_the_cache_kept(web, tmp_path):
+    web(_hwang_doi_only_routes())
+    first = _audit_text(tmp_path, _HWANG_BIB)
+    assert "10.1126" not in (tmp_path / "refs.bib").read_text(), "the audit strips DOIs from the .bib"
+    second = bibaudit.audit(tmp_path / "refs.bib", run_tidy=False, run_validate=False, recheck=True)
+    assert not second["queue"] and set(second["status"]) <= {"verified", "corrected"}, (first["status"], second["status"])
+
+
+def test_an_entry_retried_for_its_names_keeps_its_doi_for_the_next_run(web, tmp_path, monkeypatch):
+    _refusing(web, monkeypatch, _hwang_doi_only_routes(), ["api.openalex.org"])
+    first = _audit_text(tmp_path, _HWANG_BIB)
+    web(_hwang_doi_only_routes())
+    second = bibaudit.audit(tmp_path / "refs.bib", run_tidy=False, run_validate=False)
+    assert not second["queue"] and set(second["status"]) <= {"verified", "corrected"}, (first["status"], second["status"])
+
+
+def test_a_failed_semantic_scholar_batch_costs_a_doi_entry_only_its_names(web, tmp_path, monkeypatch):
+    _refusing(web, monkeypatch, _hwang_doi_only_routes(), ["api.semanticscholar.org"], code=400)
+    monkeypatch.setenv("S2_API_KEY", "k")
+    first = _audit_text(tmp_path, _HWANG_BIB)
+    assert set(first["status"]) <= {"verified", "corrected"}, first["status"]
+    assert any("name evidence not read" in x for n in first["notices"] for x in n["notices"])
+    second = bibaudit.audit(tmp_path / "refs.bib", run_tidy=False, run_validate=False)
+    assert "cached" not in second["status"], second["status"]
+
+
+def test_an_offline_run_does_not_ask_semantic_scholar(web, tmp_path, monkeypatch):
+    """Offline, the S2 batch could only fail (nothing to read it from), and its
+    failure would leave arXiv entries unchecked: it is not asked at all."""
+    web([])
+    monkeypatch.setenv("S2_API_KEY", "k")
+
+    def asked(*a, **k):
+        raise AssertionError("Semantic Scholar was asked offline")
+
+    monkeypatch.setattr(bibaudit, "s2_batch", asked)
+    _audit_text(tmp_path, _ARXIV_BIB % "1706.03762", offline=True)
+
+
+def test_an_offline_failure_does_not_count_towards_the_two_runs_rule(web, tmp_path, monkeypatch):
+    book = "@book{b, author = {Doe, Jane}, title = {A Book No Index Holds}, publisher = {P}, year = 1990}\n"
+    offline = _audit_text(tmp_path, book, offline=True)
+    _refusing(web, monkeypatch, [], ["http"])
+    online = bibaudit.audit(tmp_path / "refs.bib", run_tidy=False, run_validate=False)
+    assert offline["status"] == {"unchecked": 1} and online["status"] == {"unchecked": 1}, online["status"]
+
+
+def test_every_host_that_failed_an_entry_is_named(web, tmp_path, monkeypatch):
+    _refusing(web, monkeypatch, [("api.crossref.org/works?rows", {"message": {"items": []}})], ["doi.org/doiRA", "works?filter"])
+    s = _audit_text(tmp_path, _HWANG_BIB)
+    note = next(x for n in s["notices"] for x in n["notices"] if "failed or refused" in x)
+    assert "doi.org" in note and "api.crossref.org" in note, note
+
+
+def test_a_cached_challenge_page_is_evicted_not_trusted(tmp_path, monkeypatch):
+    import io
+    import json
+    import time
+
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    net = bibaudit.Net()
+    url = "https://export.arxiv.org/api/query?id_list=1706.03762v5&max_results=1"
+    path = net._cache_path(url)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"t": time.time(), "url": url, "body": "<html><title>Just a moment...</title></html>"}))
+    feed = "<?xml version='1.0'?><feed><entry></entry></feed>"
+
+    class _Body(io.BytesIO):
+        headers = __import__("email.message").message.Message()
+
+    monkeypatch.setattr(bibaudit.urllib.request, "urlopen", lambda req, timeout=None: _Body(feed.encode()))
+    monkeypatch.setattr(bibaudit, "_GAP", _NoGap())
+    assert net.get(url, ttl=float("inf"), expect="xml") == feed
+    assert json.loads(path.read_text())["body"] == feed
+
+
+@pytest.mark.parametrize(
+    "expect, body, blocked",
+    [
+        ("html", "<html><head><title>ANUBIS: a paper about anubis</title></head><body>x</body></html>", False),
+        ("html", "<html><head><title>JMLR</title><script src='/cdn-cgi/challenge-platform/scripts/jsd/main.js'></script></head></html>", False),
+        ("html", "Rate exceeded.", True),
+        ("xml", "", True),
+        ("xml", "Rate exceeded.", True),
+        ("xml", "<?xml version='1.0'?><html><title>Just a moment...</title></html>", True),
+        ("bibtex", "", True),
+        ("bibtex", "% PMLR\n@inproceedings{a}", False),
+    ],
+)
+def test_challenge_and_empty_answers_are_told_from_content(expect, body, blocked):
+    assert bibaudit._challenge(body, False, expect) is blocked
+
+
+def test_an_unchecked_entry_keeps_its_doi_for_the_next_run(web, tmp_path, monkeypatch):
+    _refusing(web, monkeypatch, _hwang_doi_only_routes(), ["doi.org/doiRA"])
+    first = _audit_text(tmp_path, _HWANG_BIB)
+    web(_hwang_doi_only_routes())
+    second = bibaudit.audit(tmp_path / "refs.bib", run_tidy=False, run_validate=False)
+    assert first["status"] == {"unchecked": 1}
+    assert not second["queue"] and set(second["status"]) <= {"verified", "corrected"}, second["status"]
+
+
+def test_a_settled_entry_failing_two_rechecks_in_a_row_is_queued(web, tmp_path, monkeypatch):
+    web(_hwang_doi_only_routes())
+    _audit_text(tmp_path, _HWANG_BIB)
+    _refusing(web, monkeypatch, _hwang_doi_only_routes(), ["doi.org/doiRA"])
+    _clear_http_cache()  # run 1's doiRA answer would otherwise be read from the disk cache
+    second = bibaudit.audit(tmp_path / "refs.bib", run_tidy=False, run_validate=False, recheck=True)
+    _clear_http_cache()
+    third = bibaudit.audit(tmp_path / "refs.bib", run_tidy=False, run_validate=False, recheck=True)
+    assert second["status"] == {"unchecked": 1} and third["status"] == {"queued": 1}, (second["status"], third["status"])
+
+
+# ── round 6: every unsettled entry keeps its identifiers; feeds, retries, strict 404 ──
+
+
+_OPENREVIEW_URL = "https://openreview.net/forum?id=AbC123"
+_HWANG_OPENREVIEW_BIB = _HWANG_BIB.replace("doi = {", f"url = {{{_OPENREVIEW_URL}}}, doi = {{")
+
+
+def test_an_entry_left_unchecked_offline_keeps_its_identifiers_for_the_next_run(web, tmp_path):
+    web([])
+    first = _audit_text(tmp_path, _HWANG_OPENREVIEW_BIB, offline=True)
+    assert first["status"] == {"unchecked": 1}
+    (c,) = _cache_entries(first)
+    assert c["ids"] == {"doi": "10.1126/science.1094515", "openreview": ["AbC123"]}, c
+    web(_hwang_doi_only_routes())
+    second = bibaudit.audit(tmp_path / "refs.bib", run_tidy=False, run_validate=False)
+    assert not second["queue"] and set(second["status"]) <= {"verified", "corrected"}, second["status"]
+
+
+def test_an_entry_left_unchecked_by_an_internal_error_keeps_its_doi(web, tmp_path, monkeypatch):
+    web(_hwang_doi_only_routes())
+
+    def broken(*a, **k):
+        raise KeyError("boom")
+
+    with monkeypatch.context() as m:
+        m.setattr(bibaudit, "lookup_entry", broken)
+        first = _audit_text(tmp_path, _HWANG_BIB)
+    second = bibaudit.audit(tmp_path / "refs.bib", run_tidy=False, run_validate=False)
+    assert first["status"] == {"unchecked": 1} and first["errors"], first
+    assert not second["queue"] and set(second["status"]) <= {"verified", "corrected"}, second["status"]
+
+
+def test_a_queued_entry_keeps_its_doi_for_the_next_run(web, tmp_path):
+    routes = [*((f"doi.org/doiRA/{d}", b) for d, b in _RA["doiRA"].items()), ("api.crossref.org/works?", {"message": {"items": []}})]
+    web(routes)
+    bib = "@article{j, author = {Tanaka, Taro}, title = {A Study Nobody Indexed}, journal = {Kiyo}, year = 1950, doi = {10.11501/3050478}}\n"
+    first = _audit_text(tmp_path, bib)
+    assert first["status"] == {"queued": 1}, first["status"]
+    _clear_http_cache()
+    w = web(routes)
+    second = bibaudit.audit(tmp_path / "refs.bib", run_tidy=False, run_validate=False)
+    assert any("doiRA/10.11501/3050478" in u for u in w.urls), "the second run no longer knew the entry's DOI"
+    assert [c["ids"].get("doi") for c in _cache_entries(second)] == ["10.11501/3050478"]
+
+
+def test_the_cache_keeps_proceedings_identifiers_of_a_settled_entry(web, tmp_path):
+    web(_hwang_doi_only_routes())
+    first = _audit_text(tmp_path, _HWANG_OPENREVIEW_BIB)
+    second = bibaudit.audit(tmp_path / "refs.bib", run_tidy=False, run_validate=False, recheck=True)
+    for s in (first, second):
+        (c,) = _cache_entries(s)
+        assert set(s["status"]) <= {"verified", "corrected"} and c["ids"].get("openreview") == ["AbC123"], (s["status"], c)
+
+
+def test_a_rules_change_keeps_the_identifiers_but_not_the_verdicts(web, tmp_path):
+    import json
+    from pathlib import Path
+
+    web(_hwang_doi_only_routes())
+    first = _audit_text(tmp_path, _HWANG_BIB)
+    path = Path(first["state"]) / "cache.json"
+    cache = json.loads(path.read_text())
+    cache["rules"] = "0.0.0-older"
+    path.write_text(json.dumps(cache))
+    second = bibaudit.audit(tmp_path / "refs.bib", run_tidy=False, run_validate=False)
+    assert "cached" not in second["status"] and not second["queue"], second["status"]
+    assert set(second["status"]) <= {"verified", "corrected"}, second["status"]
+
+
+def test_an_outdated_cache_yields_its_identifiers_only():
+    old = {
+        "rules": "0.0.0-older",
+        "entries": {
+            "a": {"status": "verified", "record": "x", "ids": {"doi": "10.1/x", "pmlr": ["123"], "bad": 3}},
+            "b": {"status": "queued"},
+        },
+    }
+    assert bibaudit.usable_cache(old) == {
+        "version": 1,
+        "rules": bibaudit.RULES_VERSION,
+        "entries": {"a": {"ids": {"doi": "10.1/x", "pmlr": ["123"]}}},
+    }
+
+
+_ATOM = (
+    '<?xml version="1.0" encoding="UTF-8"?>\n<feed xmlns="http://www.w3.org/2005/Atom">\n'
+    '<title type="html">ArXiv Query: id_list=2301.04567v2</title>\n'
+    "<entry><id>http://arxiv.org/abs/2301.04567v2</id><updated>2023-02-01T00:00:00Z</updated>"
+    "<published>2023-01-11T00:00:00Z</published><title>%s</title>"
+    "<author><name>Alexander Marder</name></author></entry></feed>"
+)
+_CHALLENGE_LIKE_TITLES = [
+    "Access Denied: Assessing Physical Risks to Internet Access Networks",
+    "Are You a Robot? Detecting Automated Respondents",
+    "Just a Moment: Latency in Human Decisions",
+    "Is Attention Required for In-Context Learning?",
+]
+
+
+@pytest.mark.parametrize("title", _CHALLENGE_LIKE_TITLES)
+def test_an_atom_feed_is_an_answer_whatever_its_titles_say(title):
+    assert bibaudit._challenge(_ATOM % title, False, "xml") is False
+
+
+@pytest.mark.parametrize("title", [_CHALLENGE_LIKE_TITLES[0], "Network Risks to Internet Access"])
+def test_an_arxiv_paper_titled_like_a_challenge_page_settles(web, tmp_path, monkeypatch, title):
+    import email.message
+    import io
+
+    w = web([])
+
+    def urlopen(req, timeout=None):
+        if "export.arxiv.org/api/query" in req.full_url:
+
+            class _Feed(io.BytesIO):
+                headers = email.message.Message()
+
+            return _Feed((_ATOM % title).encode())
+        return w(req, timeout)
+
+    monkeypatch.setattr(bibaudit.urllib.request, "urlopen", urlopen)
+    bib = f"@misc{{m, author = {{Marder, Alexander}}, title = {{{title}}}, year = 2023, eprint = {{2301.04567v2}}, archiveprefix = {{arXiv}}}}\n"
+    s = _audit_text(tmp_path, bib)
+    assert s["status"] == {"preprint": 1}, (title, s["status"])
+
+
+@pytest.mark.parametrize(
+    "body, blocked",
+    [("Rate exceeded.", True), ("", True), ("  \n", True), ('{"message": {}}', False), ("[]", False)],
+)
+def test_a_json_answer_must_be_an_object_or_an_array(body, blocked):
+    assert bibaudit._challenge(body, True, None) is blocked
+
+
+def test_a_plain_text_answer_where_json_was_asked_is_never_cached(tmp_path, monkeypatch):
+    import email.message
+    import io
+
+    class _Body(io.BytesIO):
+        headers = email.message.Message()
+
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    monkeypatch.setattr(bibaudit, "_GAP", _NoGap())
+    monkeypatch.setattr(bibaudit.urllib.request, "urlopen", lambda req, timeout=None: _Body(b"Rate exceeded."))
+    net = bibaudit.Net()
+    url = "https://api.crossref.org/works?filter=doi:10.1126/science.1094515"
+    assert net.get_json(url, ttl=3600) is None
+    assert net.missed_hosts() == ["api.crossref.org"]
+    assert not net._cache_path(url).exists()
+
+
+@pytest.mark.parametrize("body", ["﻿@inproceedings{a, title={x}}", "﻿% PMLR\n@inproceedings{a}"])
+def test_a_byte_order_mark_before_bibtex_is_not_a_challenge(body):
+    assert bibaudit._challenge(body, False, "bibtex") is False
+
+
+def test_an_offline_run_after_a_failure_neither_queues_the_entry_nor_counts(web, tmp_path, monkeypatch):
+    book = "@book{b, author = {Doe, Jane}, title = {A Book No Index Holds}, publisher = {P}, year = 1990}\n"
+    _refusing(web, monkeypatch, [], ["http"])
+    online = _audit_text(tmp_path, book)
+    offline = bibaudit.audit(tmp_path / "refs.bib", run_tidy=False, run_validate=False, offline=True)
+    assert online["status"] == {"unchecked": 1} and offline["status"] == {"unchecked": 1}, offline["status"]
+    notes = [x for n in offline["notices"] for x in n["notices"]]
+    assert any(x.endswith("re-run to retry online") for x in notes), notes
+
+
+@pytest.mark.parametrize(
+    "refuse, key",
+    [(["api.semanticscholar.org"], True), (["api.openalex.org"], False), (["api.crossref.org/journals"], False)],
+)
+def test_what_fails_two_runs_in_a_row_is_given_up_and_the_entry_cached(web, tmp_path, monkeypatch, refuse, key):
+    _refusing(web, monkeypatch, _hwang_doi_only_routes(), refuse, code=400)
+    if key:
+        monkeypatch.setenv("S2_API_KEY", "k")
+    runs = [_audit_text(tmp_path, _HWANG_BIB)]
+    runs += [bibaudit.audit(tmp_path / "refs.bib", run_tidy=False, run_validate=False) for _ in range(2)]
+    notes = [[x for n in s["notices"] for x in n["notices"]] for s in runs]
+    assert any(x.endswith("retried next run") for x in notes[0]), notes[0]
+    assert set(runs[1]["status"]) <= {"verified", "corrected"}, runs[1]["status"]
+    assert any(x.endswith("on two runs in a row; settled without it") for x in notes[1]), notes[1]
+    assert runs[2]["status"] == {"cached": 1}, runs[2]["status"]
+
+
+def test_a_lookup_that_succeeds_clears_the_mark_of_an_earlier_failure(web, tmp_path, monkeypatch):
+    web(_hwang_doi_only_routes())
+    _audit_text(tmp_path, _HWANG_BIB)
+
+    def rerun(refuse):
+        _refusing(web, monkeypatch, _hwang_doi_only_routes(), refuse)
+        _clear_http_cache()
+        return bibaudit.audit(tmp_path / "refs.bib", run_tidy=False, run_validate=False, recheck=True)
+
+    failed, names, again = rerun(["doi.org/doiRA"]), rerun(["api.openalex.org"]), rerun(["doi.org/doiRA"])
+    assert failed["status"] == {"unchecked": 1} and set(names["status"]) <= {"verified", "corrected"}
+    assert again["status"] == {"unchecked": 1}, again["status"]
+
+
+@pytest.mark.parametrize("helper", ["litrev_get", "litrev_openalex_get", "_http_text"])
+def test_a_404_is_the_sources_answer_even_under_strict(monkeypatch, helper):
+    import email.message
+    import urllib.error
+
+    def not_found(req, timeout=None):
+        raise urllib.error.HTTPError(req.full_url, 404, "Not Found", email.message.Message(), None)
+
+    monkeypatch.setattr(litrev.urllib.request, "urlopen", not_found)
+    monkeypatch.delenv("OPENALEX_API_KEY", raising=False)
+    assert getattr(litrev, helper)("https://api.openalex.org/works/doi:10.1/none", strict=True) is None
+
+
+def test_a_refused_request_with_a_live_openalex_key_is_reported_under_strict(monkeypatch):
+    import email.message
+    import io
+    import urllib.error
+
+    class _Body(io.BytesIO):
+        headers = email.message.Message()
+
+    def urlopen(req, timeout=None):
+        if "openalex.org/rate-limit" in req.full_url:
+            return _Body(b"{}")  # the key is live: the request itself was refused
+        code = 403 if "openalex.org" in req.full_url else 404
+        raise urllib.error.HTTPError(req.full_url, code, "Refused", email.message.Message(), None)
+
+    monkeypatch.setattr(litrev.urllib.request, "urlopen", urlopen)
+    monkeypatch.setenv("OPENALEX_API_KEY", "live")
+    monkeypatch.delenv("S2_API_KEY", raising=False)
+    url = "https://api.openalex.org/works?search=x"
+    assert litrev.litrev_openalex_get(url) is None
+    with pytest.raises(RuntimeError, match=r"api\.openalex\.org: HTTP 403"):
+        litrev.litrev_openalex_get(url, strict=True)
+    r = litrev.resolve_published(_HE)
+    assert any(x.startswith("openalex:") for x in r.get("resolver_errors", [])), r.get("resolver_errors")

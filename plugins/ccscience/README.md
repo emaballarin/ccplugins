@@ -40,21 +40,25 @@ Nothing is required to _install_ the plugin. Set what the skills you actually us
     ```bash
     export OPENALEX_API_KEY="…"
     ```
+- **`S2_API_KEY`** — optional; `literature-review` asks Semantic Scholar only when it is set
+  (keyless calls are refused with HTTP 429), and `bib-audit` uses it too.
 
 Put these in your shell profile (or a per-project `.envrc`) so every session picks them up.
 
 **Python 3.14+ is required** for the bundled kernels — the marketplace's
 declared floor, not an incidental version.
 
-**Optional dependencies** (install only what the skills you use need)
+**What the skills need.** The skills install nothing themselves: they run the Python at hand
+(`direnv exec . python3` in a project with an `.envrc`, otherwise `python3`), and when a package or
+tool is missing they name it and ask.
 
-| For                                                    | Install                                                                                                                                                                                   |
-| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `literature-review` (`.bib` export)                    | `npm install -g bibtex-tidy`                                                                                                                                                              |
-| `bib-audit`                                            | `npm install -g bibtex-tidy`; a TeX distribution (`bibtex`, `biber`) for the validation step; optional keys `S2_API_KEY`, `OPENALEX_API_KEY`, `OPENREVIEW_USERNAME`/`OPENREVIEW_PASSWORD` |
-| `pdf-explore`                                          | `pip install pypdfium2 pillow` (plus `pdfplumber` for tables)                                                                                                                             |
-| `figure-style` / `figure-composer` / `paper-narrative` | `pip install matplotlib pillow`                                                                                                                                                           |
-| `paper-review` (offline PDF export only)               | `pandoc` (or `pip install markdown`) plus `wkhtmltopdf` (or `pip install weasyprint`)                                                                                                     |
+| For                                                    | Needs                                                                                                                                                                      |
+| ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `literature-review` (`.bib` export)                    | `bibtex-tidy` (npm)                                                                                                                                                        |
+| `bib-audit`                                            | `bibtex-tidy`; a TeX distribution (`bibtex`, `biber`) for the validation step; optional keys `S2_API_KEY`, `OPENALEX_API_KEY`, `OPENREVIEW_USERNAME`/`OPENREVIEW_PASSWORD` |
+| `pdf-explore`                                          | Python packages `pypdfium2` and `pillow`, plus `pdfplumber` for tables                                                                                                     |
+| `figure-style` / `figure-composer` / `paper-narrative` | Python packages `matplotlib` and `pillow`                                                                                                                                  |
+| `paper-review` (offline PDF export only)               | `pandoc` or the `markdown` package, plus `wkhtmltopdf` or the `weasyprint` package                                                                                         |
 
 ## Skills
 

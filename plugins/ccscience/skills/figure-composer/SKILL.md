@@ -19,7 +19,7 @@ import-time side effects; the only heavy import, PIL, is lazy inside
 `compose_figure`):
 
 ```bash
-python3 - <<'PY'
+PYTHONSAFEPATH=1 python3 - <<'PY'
 import importlib.util
 K = "${CLAUDE_SKILL_DIR}/kernel.py"
 spec = importlib.util.spec_from_file_location("fc_kernel", K)
@@ -31,7 +31,15 @@ PY
 
 Every kernel call below assumes `k` is loaded this way. Each `python` invocation
 is a fresh process, so re-import in each heredoc. `compose_figure` (and the
-panel renders) need `pip install pillow` (+ matplotlib for the panels).
+panel renders) need pillow (+ matplotlib for the panels).
+
+Run the Python that is already there: in a project with an `.envrc`,
+`PYTHONSAFEPATH=1 direnv exec . python3 - <<'PY'`; otherwise `python3` as shown.
+`PYTHONSAFEPATH=1` keeps the working folder off `sys.path`, so a file there
+named like a module (`secrets.py`, `json.py`) cannot run in place of the real
+one (Python 3.11+ honours it; older versions ignore it). If an import fails,
+stop, tell the user which package is missing and ask how they want it provided:
+never install it, and never build a temporary or project environment for it.
 
 ## Inputs
 
@@ -91,7 +99,7 @@ panel spec, exact pixel dimensions (`panel_px`), and the instruction to load
 `bbox_inches`.
 
 ```bash
-python3 - <<'PY'
+PYTHONSAFEPATH=1 python3 - <<'PY'
 # ... load k (see "Loading the kernel") ...
 import json
 outline = json.load(open("outline.json"))
@@ -111,7 +119,7 @@ paths into a `{letter: path}` dict.
 ## 3. Compose
 
 ```bash
-python3 - <<'PY'
+PYTHONSAFEPATH=1 python3 - <<'PY'
 # ... load k ...
 import json
 outline = json.load(open("outline.json"))
@@ -133,7 +141,7 @@ individual panels where dense detail (small text, hairlines, a letter stamp near
 an axis) needs native resolution:
 
 ```bash
-python3 - <<'PY'
+PYTHONSAFEPATH=1 python3 - <<'PY'
 # ... load k ...
 import json
 from PIL import Image

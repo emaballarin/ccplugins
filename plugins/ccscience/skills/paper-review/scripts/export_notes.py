@@ -54,7 +54,9 @@ def md_to_html_body(md_path: Path) -> str:
     try:
         import markdown  # type: ignore[import-not-found]
     except ImportError as exc:
-        raise SystemExit("export_notes: need either `pandoc` on PATH or `pip install markdown`") from exc
+        raise SystemExit(
+            "export_notes: need `pandoc` on PATH or the `markdown` package; ask the user how to provide one"
+        ) from exc
     return markdown.markdown(md_path.read_text(encoding="utf-8"), extensions=["tables", "fenced_code"])
 
 
@@ -113,7 +115,9 @@ def html_to_pdf(html_path: Path, pdf_path: Path, title: str) -> str:
     try:
         from weasyprint import HTML  # type: ignore[import-not-found]
     except ImportError as exc:
-        raise SystemExit("export_notes: need `wkhtmltopdf` on PATH or `pip install weasyprint`") from exc
+        raise SystemExit(
+            "export_notes: need `wkhtmltopdf` on PATH or the `weasyprint` package; ask the user how to provide one"
+        ) from exc
     HTML(filename=str(html_path)).write_pdf(str(pdf_path))
     return "weasyprint"
 

@@ -18,14 +18,19 @@ are split into three deterministic roles:
 
 Load by importing this file by path — it has zero import-time side effects
 and defers all pypdfium2/PIL imports into function bodies. All names are
-``pdf_``-prefixed. Render-path deps: ``pip install pypdfium2 pillow``.
+``pdf_``-prefixed. Deps: pypdfium2 + pillow (pdfplumber for tables); when one
+is missing the helper says so — ask the user how to provide it.
 """
 
 import contextlib
+import functools
 import hashlib
+import hmac
+import io
 import os
 import re
 import secrets
+import stat
 
 
 PDF_PAGE_CACHE = {}
@@ -152,6 +157,141 @@ def pdf_resolve(path):
     return os.path.expanduser(path)
 
 
+_PDF_ASK = (
+    "It is not importable from the Python running this kernel: stop, tell the "
+    "user which package is missing, and ask how they want it provided. Do not "
+    "install it yourself."
+)
+"""Tail of every missing-dependency error: the agent asks, it never installs."""
+
+
+def _pdf_require_file(path, fn):
+    """Raise unless ``path`` is an existing regular file — checked before any
+    cache directory is made, so a directory or a typo leaves nothing behind."""
+    if os.path.isdir(path):
+        raise IsADirectoryError(f"{fn}: {path!r} is a directory, not a file")
+    if not os.path.isfile(path):
+        raise FileNotFoundError(f"{fn}: {path!r} not found (or not a regular file)")
+
+
+def _pdf_sha8(abspath):
+    """The cache key of a path: SHA-1 of its file-system bytes (``os.fsencode``,
+    so a name that is not valid UTF-8 works; for any valid name the digest is
+    the one ``str.encode()`` gave, so existing caches stay valid)."""
+    return hashlib.sha1(os.fsencode(abspath)).hexdigest()[:8]
+
+
+def _pdf_cache_dir(abspath, *parts):
+    """Per-document cache subdir ``.cache/pdf-explore/{sha8}-{mtime}/*parts``,
+    created if absent. Keyed on mtime, so editing the PDF invalidates every
+    derived asset. Refuses a subdir that a symlink below ``.cache/pdf-explore``
+    leads out of — ``.cache`` and ``.cache/pdf-explore`` themselves included:
+    what is written there, and read back, stays in the working folder."""
+    root = os.path.join(os.getcwd(), ".cache", "pdf-explore")
+    d = os.path.join(root, f"{_pdf_sha8(abspath)}-{os.stat(abspath).st_mtime_ns}", *parts)
+    real_root = os.path.join(os.path.realpath(os.getcwd()), ".cache", "pdf-explore")
+    if os.path.commonpath([os.path.realpath(d), real_root]) != real_root:
+        raise RuntimeError(f"pdf-explore: refusing the cache dir {d!r}: a symlink on its path leads outside {real_root!r}")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def _pdf_cache_key():
+    """The per-user secret that marks a cache file as written by this kernel:
+    32 random bytes in ``$XDG_CACHE_HOME/ccsci/pdf-explore.key`` (default
+    ``~/.cache``), mode 0600, made on first use. It lives outside the working
+    folder, so nothing placed there can forge the mark. None when it cannot be
+    read or made; then no cached file is trusted and every render is redone."""
+    base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
+    return _pdf_read_key(os.path.join(base, "ccsci", "pdf-explore.key"))
+
+
+@functools.lru_cache(maxsize=8)
+def _pdf_read_key(path):
+    """Read (making it first if absent) the key at ``path``; None unless it is a
+    32-byte regular file, private to and owned by this user."""
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    for _attempt in range(2):
+        try:
+            fd = os.open(path, os.O_RDONLY | nofollow)
+        except FileNotFoundError:
+            try:
+                os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+                fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow, 0o600)
+            except FileExistsError:
+                continue  # another process made it first: read theirs
+            except OSError:
+                return None
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(secrets.token_bytes(32))
+            continue
+        except OSError:
+            return None
+        with os.fdopen(fd, "rb") as fh:
+            st = os.fstat(fh.fileno())
+            key = fh.read(64)
+        mine = not hasattr(os, "getuid") or (st.st_uid == os.getuid() and not st.st_mode & 0o077)
+        return key if stat.S_ISREG(st.st_mode) and len(key) == 32 and mine else None
+    return None
+
+
+def _pdf_mac(key, path, data):
+    """HMAC-SHA256 of a cache file's bytes, bound to its absolute path."""
+    return hmac.new(key, os.fsencode(os.path.abspath(path)) + b"\0" + data, hashlib.sha256).hexdigest()
+
+
+def _pdf_read_regular(path):
+    """The bytes of ``path`` if it is a regular file reached without following a
+    symlink; OSError otherwise."""
+    if os.path.islink(path):
+        raise OSError(f"{path!r} is a symlink")
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    with os.fdopen(fd, "rb") as fh:
+        if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
+            raise OSError(f"{path!r} is not a regular file")
+        return fh.read()
+
+
+def _pdf_trusted(path):
+    """True only for a regular file this kernel wrote and nothing changed since:
+    its ``.mac`` sidecar verifies under the per-user key. A file planted under a
+    cache name (a committed or unpacked ``.cache``), a symlink, or an edited
+    file is not trusted, so the caller writes it afresh."""
+    key = _pdf_cache_key()
+    if key is None:
+        return False
+    try:
+        data = _pdf_read_regular(path)
+        mac = _pdf_read_regular(path + ".mac").decode("ascii", "replace").strip()
+    except OSError:
+        return False
+    return hmac.compare_digest(mac, _pdf_mac(key, path, data))
+
+
+def _pdf_write_new(path, data):
+    """Replace whatever is at ``path`` — a file, or a symlink, which is unlinked,
+    never written through — with a new file holding ``data`` (None: just remove)."""
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(path)
+    if data is not None:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o666)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+
+
+def _pdf_store(path, data, mark=True):
+    """Write ``data`` to ``path`` as this kernel's own (see :func:`_pdf_write_new`).
+    With ``mark``, also the ``.mac`` sidecar :func:`_pdf_trusted` checks, for a
+    file a later call may reuse instead of redoing; without the key the file is
+    written unmarked, and simply redone next time."""
+    key = _pdf_cache_key() if mark else None
+    if mark:
+        _pdf_write_new(path + ".mac", None)
+    _pdf_write_new(path, data)
+    if key is not None:
+        _pdf_write_new(path + ".mac", _pdf_mac(key, path, data).encode("ascii"))
+
+
 def pdf_pages(path, mode="auto", pages=None, dpi=100, cache=True):
     """Parse a PDF into a per-page list. Cached on (path, mtime, mode, dpi).
 
@@ -177,12 +317,12 @@ def pdf_pages(path, mode="auto", pages=None, dpi=100, cache=True):
 
     Requires ``pypdfium2`` (+ ``pillow`` for image/both mode; permissively
     licensed). Falls back to ``pymupdf`` if installed, then to ``pypdf`` for
-    text-only mode. Raises ``ImportError`` with a ``pip install`` recipe if
-    none is available. Deps: ``pip install pypdfium2 pillow``.
+    text-only mode. Raises ``ImportError`` naming the missing package if none
+    is available. A render already on disk is reused only when
+    :func:`_pdf_trusted` vouches for it; otherwise it is rendered again.
     """
     path = pdf_resolve(path)
-    if not os.path.exists(path):
-        raise FileNotFoundError(f"pdf_pages: {path!r} not found")
+    _pdf_require_file(path, "pdf_pages")
     if mode not in ("text", "image", "both", "auto"):
         raise ValueError(f"pdf_pages: mode must be 'text'|'image'|'both'|'auto', got {mode!r}")
     # mode="auto" passes `pages` to two recursive calls — materialize a
@@ -221,29 +361,21 @@ def pdf_pages(path, mode="auto", pages=None, dpi=100, cache=True):
     out = []
     img_dir = None
     if render:
-        sha8 = hashlib.sha1(abspath.encode()).hexdigest()[:8]
         # Renders live under .cache/ so they stay out of the way — the agent
         # explicitly Read()s the page PNGs / figure crops it wants to view
         # (see SKILL.md). Keyed on mtime + dpi so a re-render at a different
         # dpi, or after the PDF is modified in place, never reuses stale PNGs
         # (the in-memory PDF_PAGE_CACHE already keys on both).
-        img_dir = os.path.join(
-            os.getcwd(),
-            ".cache",
-            "pdf-explore",
-            f"{sha8}-{mtime}",
-            f"dpi{int(dpi)}",
-        )
-        os.makedirs(img_dir, exist_ok=True)
+        img_dir = _pdf_cache_dir(abspath, f"dpi{int(dpi)}")
 
     try:
         import pypdfium2 as pdfium
     except ImportError:
         pdfium = None
     # pypdfium2's to_pil() lazy-imports PIL.Image; without pillow the render
-    # path dies with a bare ModuleNotFoundError instead of the install recipe
+    # path dies with a bare ModuleNotFoundError instead of the missing-package error
     # below. When rendering is requested and pillow is absent, demote pdfium
-    # so fitz (pix.save() writes PNG natively, no PIL dep) or the install
+    # so fitz (pix.save() writes PNG natively, no PIL dep) or the missing-package
     # recipe gets a chance. Text-only pdfium needs no pillow.
     if pdfium is not None and render:
         try:
@@ -283,10 +415,12 @@ def pdf_pages(path, mode="auto", pages=None, dpi=100, cache=True):
                 ip = None
                 if render:
                     ip = os.path.join(img_dir, f"p{i + 1:03d}.png")
-                    if not (cache and os.path.exists(ip)):
+                    if not (cache and _pdf_trusted(ip)):
                         # dpi→scale: PDF native is 72dpi.
                         bmp = pg.render(scale=float(dpi) / 72.0)
-                        bmp.to_pil().save(ip)
+                        buf = io.BytesIO()
+                        bmp.to_pil().save(buf, format="PNG")
+                        _pdf_store(ip, buf.getvalue())
                 out.append({
                     "page": i + 1,
                     "text": txt,
@@ -312,11 +446,11 @@ def pdf_pages(path, mode="auto", pages=None, dpi=100, cache=True):
                 ip = None
                 if render:
                     ip = os.path.join(img_dir, f"p{i + 1:03d}.png")
-                    if not (cache and os.path.exists(ip)):
+                    if not (cache and _pdf_trusted(ip)):
                         # dpi→zoom: PDF native is 72dpi.
                         zoom = float(dpi) / 72.0
                         pix = pg.get_pixmap(matrix=fitz.Matrix(zoom, zoom))
-                        pix.save(ip)
+                        _pdf_store(ip, pix.tobytes("png"))
                 out.append({
                     "page": i + 1,
                     "text": txt,
@@ -327,18 +461,12 @@ def pdf_pages(path, mode="auto", pages=None, dpi=100, cache=True):
             doc.close()
     else:
         if render:
-            raise ImportError(
-                "pdf_pages(mode='image'|'both') requires pypdfium2 and "
-                "pillow (PNG encoding). Install with "
-                "`pip install pypdfium2 pillow` and re-run."
-            )
+            raise ImportError("pdf_pages(mode='image'|'both') needs pypdfium2 and pillow (PNG encoding). " + _PDF_ASK)
         try:
             from pypdf import PdfReader
         except ImportError as e:
             raise ImportError(
-                "pdf_pages requires pypdfium2 (or pypdf for text-only). "
-                "Install with `pip install pypdfium2 pillow` and re-run "
-                "(pillow is needed once you render with mode='image')."
+                "pdf_pages needs pypdfium2 (or pypdf, for text only; pillow too once it renders). " + _PDF_ASK
             ) from e
         reader = PdfReader(abspath)
         total = len(reader.pages)
@@ -373,8 +501,11 @@ def pdf_crop(image_path, box, out_path=None):
     if out_path is None:
         base, _ = os.path.splitext(image_path)
         out_path = f"{base}_crop_{x0}_{y0}_{x1}_{y1}.png"
+    fmt = Image.registered_extensions().get(os.path.splitext(out_path)[1].lower(), "PNG")
+    buf = io.BytesIO()
     with Image.open(image_path) as im:
-        im.crop((x0, y0, x1, y1)).save(out_path)
+        im.crop((x0, y0, x1, y1)).save(buf, format=fmt)
+    _pdf_store(out_path, buf.getvalue(), mark=False)
     return out_path
 
 
@@ -382,16 +513,6 @@ PDF_IMAGE_MIN_PX = 64
 """Default minimum side (px) for :func:`pdf_images`. Below this an embedded
 XObject is almost always decoration — a rule, bullet, icon, or publisher logo
 — rather than a figure worth looking at."""
-
-
-def _pdf_cache_dir(abspath, *parts):
-    """Per-document cache subdir ``.cache/pdf-explore/{sha8}-{mtime}/*parts``.
-    Keyed on mtime, so editing the PDF invalidates every derived asset."""
-    sha8 = hashlib.sha1(abspath.encode()).hexdigest()[:8]
-    mtime = os.stat(abspath).st_mtime_ns
-    d = os.path.join(os.getcwd(), ".cache", "pdf-explore", f"{sha8}-{mtime}", *parts)
-    os.makedirs(d, exist_ok=True)
-    return d
 
 
 def _pdf_image_ext(data):
@@ -442,25 +563,16 @@ def pdf_images(
     becomes one entry whose ``pages`` lists them all.
     """
     path = pdf_resolve(path)
-    if not os.path.exists(path):
-        raise FileNotFoundError(f"pdf_images: {path!r} not found")
+    _pdf_require_file(path, "pdf_images")
     try:
         import pypdfium2 as pdfium
         import pypdfium2.raw as pdfium_raw
     except ImportError as e:
-        raise ImportError(
-            "pdf_images requires pypdfium2 (+ pillow). Install with "
-            "`pip install pypdfium2 pillow`, or run the whole snippet under "
-            "`uv run --with pypdfium2 --with pillow python - <<'PY'`."
-        ) from e
+        raise ImportError("pdf_images needs pypdfium2 (+ pillow). " + _PDF_ASK) from e
     try:
         import PIL.Image
     except ImportError as e:
-        raise ImportError(
-            "pdf_images requires pillow for PNG encoding. Install with `pip install pypdfium2 pillow` and re-run."
-        ) from e
-
-    import io
+        raise ImportError("pdf_images needs pillow for PNG encoding. " + _PDF_ASK) from e
 
     abspath = os.path.abspath(path)
     out_dir = _pdf_cache_dir(abspath, "img")
@@ -536,9 +648,8 @@ def pdf_images(
                     continue
 
                 dest = os.path.join(out_dir, f"p{pno:03d}-{idx}-{digest[:8]}.{ext}")
-                if not (cache and os.path.exists(dest)):
-                    with open(dest, "wb") as f:
-                        f.write(data)
+                if not (cache and _pdf_trusted(dest)):
+                    _pdf_store(dest, data)
                 entry["image_path"] = dest
                 entry["n_bytes"] = len(data)
                 found[digest] = entry
@@ -581,16 +692,11 @@ def pdf_tables(
     ``csv=False`` skips writing the CSVs (metadata + preview only).
     """
     path = pdf_resolve(path)
-    if not os.path.exists(path):
-        raise FileNotFoundError(f"pdf_tables: {path!r} not found")
+    _pdf_require_file(path, "pdf_tables")
     try:
         import pdfplumber
     except ImportError as e:
-        raise ImportError(
-            "pdf_tables requires pdfplumber (pdfium has no table API). "
-            "Install with `pip install pdfplumber`, or run the whole snippet "
-            "under `uv run --with pdfplumber python - <<'PY'`."
-        ) from e
+        raise ImportError("pdf_tables needs pdfplumber (pdfium has no table API). " + _PDF_ASK) from e
 
     import csv as csv_mod
 
@@ -614,8 +720,9 @@ def pdf_tables(
                 csv_path = None
                 if csv:
                     csv_path = os.path.join(out_dir, f"p{pno:03d}-{idx}.csv")
-                    with open(csv_path, "w", newline="") as f:
-                        csv_mod.writer(f).writerows(rows)
+                    text = io.StringIO(newline="")
+                    csv_mod.writer(text).writerows(rows)
+                    _pdf_store(csv_path, text.getvalue().encode("utf-8"), mark=False)
                 out.append({
                     "page": pno,
                     "index": idx,
@@ -654,11 +761,7 @@ def pdf_work_dir(abspath, job):
     """Per-document work directory for a fan-out ``job`` (scan/map/extract/
     outline), under ``.cache/pdf-explore/{sha8}-{mtime}/work/{job}``. Keyed
     on mtime so an edited PDF gets a fresh dir. Created if absent."""
-    sha8 = hashlib.sha1(abspath.encode()).hexdigest()[:8]
-    mtime = os.stat(abspath).st_mtime_ns
-    d = os.path.join(os.getcwd(), ".cache", "pdf-explore", f"{sha8}-{mtime}", "work", job)
-    os.makedirs(d, exist_ok=True)
-    return d
+    return _pdf_cache_dir(abspath, "work", job)
 
 
 def _pdf_prepare_items(abspath, parsed, job, p_open, p_close, batch_size, text_cap):
@@ -680,8 +783,7 @@ def _pdf_prepare_items(abspath, parsed, job, p_open, p_close, batch_size, text_c
         for p in batch:
             txt = pdf_text_cap(pdf_guard_text(p["text"]), text_cap) or "[no extractable text]"
             blocks.append(p_open.format(n=p["page"]) + "\n" + txt + "\n" + p_close)
-        with open(text_file, "w") as f:
-            f.write("\n\n".join(blocks))
+        _pdf_store(text_file, "\n\n".join(blocks).encode("utf-8"), mark=False)
         items.append({
             "pages": pgs,
             "text_file": text_file,
@@ -699,11 +801,17 @@ def _pdf_load_results(results):
         import json
 
         p = os.path.expanduser(results)
-        if os.path.exists(p):
+        if os.path.isfile(p):
             with open(p) as f:
                 return json.load(f)
         return json.loads(results)
     return results
+
+
+def _pdf_missing(parsed, results):
+    """Pages in ``parsed`` that no well-formed result names, sorted."""
+    got = {r.get("page") for r in results if isinstance(r, dict) and isinstance(r.get("page"), int)}
+    return sorted({p["page"] for p in parsed} - got)
 
 
 def pdf_scan_prepare(path, query, mode="auto", dpi=100, pages=None, system=None, batch_size=1, text_cap=6000):
@@ -757,7 +865,10 @@ def pdf_scan_assemble(path, results, top_k=5, threshold=None, mode="auto", dpi=1
     clamps scores to [0, 1], sorts by relevance desc, and truncates to
     ``top_k`` (or filters to ``>= threshold`` when set). Returns
     ``{"hits": [{page, relevance, summary, text, image_path}], "n_scanned",
-    "usage"}``.
+    "missing_pages", "usage"}`` — ``missing_pages`` are parsed pages no result
+    covers (a subagent that failed or skipped them): re-run those before
+    trusting a ranking. ``usage`` token counts are None: the calls ran in
+    subagents, out of the kernel's sight.
     """
     results = _pdf_load_results(results)
     parsed = pdf_pages(path, mode=mode, pages=pages, dpi=dpi)
@@ -793,7 +904,8 @@ def pdf_scan_assemble(path, results, top_k=5, threshold=None, mode="auto", dpi=1
     return {
         "hits": hits,
         "n_scanned": len(parsed),
-        "usage": {"input_tokens": 0, "output_tokens": 0, "n_calls": len(results), "n_errors": n_err},
+        "missing_pages": _pdf_missing(parsed, results),
+        "usage": {"input_tokens": None, "output_tokens": None, "n_calls": len(results), "n_errors": n_err},
     }
 
 
@@ -846,7 +958,7 @@ def pdf_map_assemble(path, results, mode="auto", dpi=100, pages=None):
     ``results`` is the concatenated list of ``{"page", "text"}`` (or a JSON
     file path). Re-parses ``path`` to attach n_chars/image_path, orders by
     page. Returns ``{"pages": [{page, text, n_chars, image_path}],
-    "n_pages", "usage"}``.
+    "n_pages", "missing_pages", "usage"}`` (see :func:`pdf_scan_assemble`).
     """
     results = _pdf_load_results(results)
     parsed = pdf_pages(path, mode=mode, pages=pages, dpi=dpi)
@@ -864,7 +976,13 @@ def pdf_map_assemble(path, results, mode="auto", dpi=100, pages=None):
     return {
         "pages": out,
         "n_pages": len(parsed),
-        "usage": {"input_tokens": 0, "output_tokens": 0, "n_calls": len(results), "n_errors": len(results) - len(rows)},
+        "missing_pages": _pdf_missing(parsed, rows),
+        "usage": {
+            "input_tokens": None,
+            "output_tokens": None,
+            "n_calls": len(results),
+            "n_errors": len(results) - len(rows),
+        },
     }
 
 
@@ -918,13 +1036,16 @@ def pdf_extract_prepare(path, schema, mode="auto", dpi=100, pages=None, system=N
     }
 
 
-def pdf_extract_assemble(results):
+def pdf_extract_assemble(results, path=None, mode="auto", dpi=100, pages=None):
     """ASSEMBLE the per-page extraction rows from the subagents' JSON.
 
     ``results`` is the concatenated list of ``{"page", "data"}`` (or a JSON
     file path). Orders by page and normalizes the row shape. Returns
-    ``[{"page", "data", "error"}, ...]`` — then flatten the fields you want
-    across rows and dedupe in your own context, e.g.::
+    ``[{"page", "data", "error"}, ...]``. Pass the ``path`` (and ``pages``,
+    ``mode``) the extraction was prepared with and every parsed page no result
+    covers gets a row with ``data`` None and an ``error`` saying so — an
+    exhaustive list is only exhaustive over the pages that came back. Then
+    flatten the fields you want across rows and dedupe in your own context, e.g.::
 
         rows = pdf_extract_assemble(results)
         cites = [c for r in rows for c in (r["data"] or {}).get("citations", [])]
@@ -939,6 +1060,10 @@ def pdf_extract_assemble(results):
             "data": r.get("data"),
             "error": r.get("error"),
         })
+    if path is not None:
+        parsed = pdf_pages(path, mode=mode, pages=pages, dpi=dpi)
+        for pg in _pdf_missing(parsed, results):
+            rows.append({"page": pg, "data": None, "error": "missing: no subagent result for this page"})
     rows.sort(key=lambda r: r["page"] if isinstance(r["page"], int) else 1 << 30)
     return rows
 
@@ -966,7 +1091,10 @@ def pdf_outline(path):
     Free and instant when the PDF ships an outline (most LaTeX-compiled
     arXiv papers do). Returns ``[]`` when there is no embedded outline — in
     that case rebuild one from the page text with :func:`pdf_outline_prepare`
-    → agent fan-out → :func:`pdf_outline_assemble` (see SKILL.md).
+    → agent fan-out → :func:`pdf_outline_assemble` (see SKILL.md). A file
+    that is missing, password-protected or unreadable raises instead (as
+    :func:`pdf_pages` does), and so does having no PDF parser: none of those
+    is "no outline".
 
     Use this as the first step for navigating any structured document::
 
@@ -974,11 +1102,23 @@ def pdf_outline(path):
             print(f"p{e['page']:>3} {'  ' * (e['level'] - 1)}{e['heading']}")
     """
     abspath = os.path.abspath(pdf_resolve(path))
-    toc = None
+    _pdf_require_file(abspath, "pdf_outline")
+    locked = (
+        f"pdf_outline: {path!r} is password-protected. Decrypt it first "
+        f"(e.g. `qpdf --decrypt --password=... in out`)."
+    )
+    toc, unreadable = None, False
     try:
         import pypdfium2 as pdfium
-
-        doc = pdfium.PdfDocument(abspath)
+    except ImportError:
+        pdfium = None
+    if pdfium is not None:
+        try:
+            doc = pdfium.PdfDocument(abspath)
+        except Exception as e:  # classified, then re-raised
+            if "password" in str(e).lower():
+                raise ValueError(locked) from e
+            raise
         try:
             toc = []
             for bm in doc.get_toc():
@@ -988,16 +1128,22 @@ def pdf_outline(path):
                 # historical fitz get_toc(simple=True); unresolvable
                 # destinations map to page 0 and are dropped below.
                 toc.append([bm.level + 1, bm.get_title(), (idx + 1) if idx is not None else 0])
+        except Exception:  # noqa: BLE001 — a malformed outline is reported as unreadable
+            toc, unreadable = None, True
         finally:
             doc.close()
-    except Exception:  # noqa: BLE001
+    else:
         try:
             import fitz  # pymupdf — user-installed fallback
-
-            with fitz.open(abspath) as doc:
+        except ImportError as e:
+            raise ImportError("pdf_outline needs pypdfium2 (or PyMuPDF). " + _PDF_ASK) from e
+        with fitz.open(abspath) as doc:
+            if doc.needs_pass:
+                raise ValueError(locked)
+            try:
                 toc = doc.get_toc(simple=True)  # [[lv, title, page], ...]
-        except Exception:  # noqa: BLE001
-            toc = None  # no parser / corrupt outline
+            except Exception:  # noqa: BLE001 — a malformed outline is reported as unreadable
+                toc, unreadable = None, True
     if toc:
         fast = [{"page": int(p), "heading": str(t), "level": int(lv)} for lv, t, p in toc if p > 0]
         if fast:
@@ -1039,9 +1185,9 @@ def pdf_outline(path):
                     )
             return fast
     print(
-        "[pdf_outline] no embedded outline found — rebuild one from the page "
-        "text: pdf_outline_prepare(path) → agent fan-out → "
-        "pdf_outline_assemble(results). See SKILL.md."
+        f"[pdf_outline] {'the embedded outline could not be read' if unreadable else 'no embedded outline found'}"
+        " — rebuild one from the page text: pdf_outline_prepare(path) → agent "
+        "fan-out → pdf_outline_assemble(results). See SKILL.md."
     )
     return []
 
@@ -1105,11 +1251,15 @@ def pdf_outline_prepare(path, mode="auto", pages=None, batch_size=1, text_cap=30
         "instruction": hdr,
         "return_spec": return_spec,
         "items": items,
-        "assemble": f"pdf_outline_assemble(results, n_pages={len(parsed)})",
+        "assemble": (
+            f"pdf_outline_assemble(results, n_pages={len(parsed)})"
+            if pages is None
+            else f"pdf_outline_assemble(results, pages={[p['page'] for p in parsed]})"
+        ),
     }
 
 
-def pdf_outline_assemble(results, n_pages=None):
+def pdf_outline_assemble(results, n_pages=None, pages=None):
     """ASSEMBLE the outline from the subagents' JSON, inferring levels and
     de-duplicating. Auto-detects the two :func:`pdf_outline_prepare` shapes:
 
@@ -1121,9 +1271,13 @@ def pdf_outline_assemble(results, n_pages=None):
         forward-ref (keep the LAST page); unnumbered headings ("References",
         "Summary") legitimately repeat per-chapter (keep each page).
 
-    ``n_pages`` (from the manifest) bounds the single-call page validation.
+    ``n_pages`` (from the manifest) bounds the page validation; ``pages``
+    replaces it when the outline was prepared for a subset (the manifest's
+    ``assemble`` hint carries whichever applies). In per-page mode, pages no
+    result covers are printed as a warning: their headings are missing.
     Returns ``[{"page", "heading", "level"}, ...]`` in page order.
     """
+    expected = set(pages) if pages is not None else (set(range(1, n_pages + 1)) if n_pages else None)
     results = _pdf_load_results(results)
     per_page_mode = any(isinstance(r, dict) and "section_headings" in r for r in results)
 
@@ -1138,7 +1292,7 @@ def pdf_outline_assemble(results, n_pages=None):
                 continue
             if not isinstance(pg, int) or pg < 1:
                 continue
-            if n_pages is not None and pg > n_pages:
+            if expected is not None and pg not in expected:
                 continue
             out.append({"page": pg, "heading": h.strip(), "level": pdf_heading_level(h)})
         out.sort(key=lambda e: e["page"])
@@ -1150,6 +1304,12 @@ def pdf_outline_assemble(results, n_pages=None):
             continue
         hs = r.get("section_headings") or []
         per_page[r["page"]] = [h.strip() for h in hs if isinstance(h, str) and h.strip()]
+    missing = sorted(expected - set(per_page)) if expected is not None else []
+    if missing:
+        print(
+            f"[pdf_outline_assemble] ⚠ no subagent result for pages {', '.join(map(str, missing))} — "
+            "their headings are missing; re-run those pages before trusting the outline."
+        )
     toc_pages = {p for p, hs in per_page.items() if len(hs) > 8}
     out = []
     for pg in sorted(per_page):
@@ -1180,21 +1340,23 @@ def pdf_scan_cost(results):
     Accepts either the dict return of :func:`pdf_scan_assemble` /
     :func:`pdf_map_assemble` (reads ``["usage"]`` directly) or a list of
     per-page rows. Returns ``{"input_tokens", "output_tokens", "n_calls",
-    "n_errors"}``. Note: in stock Claude Code the per-page model calls run
-    inside subagents, so token counts are not visible here — the
-    ``*_tokens`` fields are 0 and only ``n_calls``/``n_errors`` are
-    meaningful.
+    "n_errors"}``. In stock Claude Code the per-page model calls run inside
+    subagents, so token counts are not visible here: the ``*_tokens`` fields
+    are None (unknown, not zero) unless a row carries its own ``usage``.
     """
     if isinstance(results, dict) and "usage" in results:
         return dict(results["usage"])
-    it = ot = ne = nc = 0
+    it = ot = None
+    ne = nc = 0
     for r in results:
         nc += 1
-        u = r.get("usage")
-        if u is None:
-            if r.get("error"):
-                ne += 1
+        if not isinstance(r, dict):
+            ne += 1
             continue
-        it += int(u.get("input_tokens") or 0)
-        ot += int(u.get("output_tokens") or 0)
+        u = r.get("usage")
+        if r.get("error"):
+            ne += 1
+        if isinstance(u, dict):
+            it = (it or 0) + int(u.get("input_tokens") or 0)
+            ot = (ot or 0) + int(u.get("output_tokens") or 0)
     return {"input_tokens": it, "output_tokens": ot, "n_calls": nc, "n_errors": ne}

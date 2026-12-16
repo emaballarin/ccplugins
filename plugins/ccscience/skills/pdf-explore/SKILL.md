@@ -31,7 +31,7 @@ The helpers live in `kernel.py` next to this file. It is **not** auto-injected
 all heavy imports are lazy):
 
 ```bash
-python3 - <<'PY'
+PYTHONSAFEPATH=1 python3 - <<'PY'
 import importlib.util
 K = "${CLAUDE_SKILL_DIR}/kernel.py"
 spec = importlib.util.spec_from_file_location("pdf_kernel", K)
@@ -48,18 +48,17 @@ a **fresh process** — the in-memory page cache does not survive between them,
 but page renders are cached on disk and re-extracting the text layer is cheap,
 so re-parsing the same file in a later call is fast.
 
-**Invocation.** The recipes below all open with `python3 - <<'PY'`, which is
-right when the deps are importable from your `python3`. If they aren't — or you
-would rather not install anything — prefix with `uv`, which fetches them into a
-throwaway env:
-
-```bash
-uv run --with pypdfium2 --with pillow --with pdfplumber python - <<'PY'
-```
-
-(Drop `--with pdfplumber` unless you're calling `pdf_tables`.) Otherwise
-`pip install pypdfium2 pillow` — plus `pdfplumber` for tables — and use plain
-`python3 -`.
+**Invocation.** The recipes below all open with
+`PYTHONSAFEPATH=1 python3 - <<'PY'`. Run the Python that is already there: in a
+project with an `.envrc`, `PYTHONSAFEPATH=1 direnv exec . python3 - <<'PY'`;
+otherwise `python3` as shown. `PYTHONSAFEPATH=1` keeps the working folder off
+`sys.path`, so a file there named like a module (`secrets.py`, `json.py`) cannot
+run in place of the real one (Python 3.11+ honours it; older versions ignore
+it). Keep the prefix: a PDF often arrives in a folder of untrusted files. The
+kernel needs pypdfium2 and pillow, plus pdfplumber for `pdf_tables`. If an
+import fails, stop, tell the user which package is missing and ask how they
+want it provided: never install it, and never build a temporary or project
+environment for it.
 
 Backend note: the default backend is pypdfium2 — Google PDFium, permissive
 Apache-2.0/BSD-3-Clause. PyMuPDF is honored as a fallback if already installed,
@@ -119,7 +118,7 @@ per-job nonce delimiters the document can't forge, so a page that says
 
 ```bash
 # 1. PREPARE
-python3 - <<'PY'
+PYTHONSAFEPATH=1 python3 - <<'PY'
 import importlib.util, json
 K = "${CLAUDE_SKILL_DIR}/kernel.py"
 spec = importlib.util.spec_from_file_location("pdf_kernel", K)
@@ -142,7 +141,7 @@ PY
 
 ```bash
 # 3. ASSEMBLE
-python3 - <<'PY'
+PYTHONSAFEPATH=1 python3 - <<'PY'
 import importlib.util
 K = "${CLAUDE_SKILL_DIR}/kernel.py"
 spec = importlib.util.spec_from_file_location("pdf_kernel", K)
@@ -150,20 +149,23 @@ k = importlib.util.module_from_spec(spec); spec.loader.exec_module(k)
 r = k.pdf_scan_assemble("paper.pdf", "results.json", top_k=5)
 for h in r["hits"]:
     print(f"p{h['page']}  {h['relevance']:.2f}  {h['summary'] or h['text'][:100]}")
-print(f"[{r['n_scanned']} pages scanned]")
+print(f"[{r['n_scanned']} pages scanned; no result for pages {r['missing_pages']}]")
 PY
 ```
 
 `pdf_scan_assemble` re-attaches each hit's persistent text, so you can then
-read the top pages' `text` directly, or `Read(file_path='paper.pdf',
-pages=[...])` the few winners as vision. Pass `threshold=0.7` instead of
+read the top pages' `text` directly. `missing_pages` lists parsed pages no
+subagent result covers — re-run those items before trusting the ranking; the
+map assembler reports the same, and `pdf_extract_assemble(results, path=...)`
+adds an error row for each. Then read the winners' text, or
+`Read(file_path='paper.pdf', pages=[...])` the few winners as vision. Pass `threshold=0.7` instead of
 `top_k` to keep every page above a score.
 
 **When only a handful of pages are in play, skip the fan-out** — print their
 text and scan/extract inline:
 
 ```bash
-python3 - <<'PY'
+PYTHONSAFEPATH=1 python3 - <<'PY'
 ... load k ...
 for p in k.pdf_pages("paper.pdf", pages=[4, 5, 6, 7], mode="text"):
     print(f"\n== p{p['page']} ==\n{p['text'][:2000]}")
@@ -179,7 +181,7 @@ drawing on several page ranges at once — pull **all** the pages in one call,
 write them to a file, then `Read` that file (persistent, unlike vision pages):
 
 ```bash
-python3 - <<'PY'
+PYTHONSAFEPATH=1 python3 - <<'PY'
 ... load k ...
 import os
 wanted = [5, 21, 22, 23, 24, 25, 62, 63, 64]   # from pdf_outline
@@ -198,7 +200,7 @@ write it to a file and `Read` it. For a quick look at ≤5 pages, printing is fi
 ## Recipe — navigate by outline (try this first)
 
 ```bash
-python3 - <<'PY'
+PYTHONSAFEPATH=1 python3 - <<'PY'
 ... load k ...
 for e in k.pdf_outline("report.pdf"):
     print(f"p{e['page']:>3} {'  ' * (e['level'] - 1)}{e['heading']}")
@@ -206,8 +208,9 @@ PY
 ```
 
 Free and instant when the PDF has an embedded outline (most LaTeX-compiled
-papers do). If `pdf_outline` returns `[]` (no embedded outline), it prints a
-hint: rebuild the TOC with the fan-out protocol using
+papers do). A missing, password-protected or unreadable file raises, as does
+having no PDF parser; if `pdf_outline` returns `[]` (no embedded outline), it
+prints a hint: rebuild the TOC with the fan-out protocol using
 `pdf_outline_prepare(path)` → subagents → `pdf_outline_assemble(results,
 n_pages=…)`. `pdf_outline_prepare` auto-picks a single holistic subagent for
 text-layer docs ≤150pp, or per-page subagents for scanned/long docs; each
@@ -230,7 +233,7 @@ can pull the original pixels straight out. That beats cropping a page render,
 because the page render already threw resolution away:
 
 ```bash
-python3 - <<'PY'
+PYTHONSAFEPATH=1 python3 - <<'PY'
 ... load k ...
 for e in k.pdf_images("paper.pdf", pages=[5]):
     print(f"p{e['page']} idx{e['index']} {e['px_size']} {e['bbox']} -> {e['image_path']}")
@@ -255,7 +258,7 @@ figure is _drawing operations_, not an image — it will not appear, and
 correct answer, not a bug. For those, rasterize the page yourself and crop:
 
 ```bash
-python3 - <<'PY'
+PYTHONSAFEPATH=1 python3 - <<'PY'
 ... load k ...
 # Render page 5 at dpi=200 (lands in .cache/, not attached), then crop.
 p = k.pdf_pages("paper.pdf", mode="image", pages=[5], dpi=200)[0]
@@ -287,8 +290,8 @@ want the original asset.
 fan-out — and every table comes back tagged with the page it came from:
 
 ```bash
-python3 - <<'PY'
-... load k ...   # needs pdfplumber: uv run --with pdfplumber ...
+PYTHONSAFEPATH=1 python3 - <<'PY'
+... load k ...   # needs pdfplumber; if it is missing, ask the user
 for t in k.pdf_tables("paper.pdf"):
     print(f"p{t['page']} #{t['index']}  {t['n_rows']}×{t['n_cols']}  -> {t['csv_path']}")
     for row in t["rows"]:                      # preview only, capped
@@ -319,7 +322,7 @@ For docs with no useful section structure (transcripts, slide exports),
 summarize every page with the fan-out protocol and `pdf_map_prepare` /
 `pdf_map_assemble`. Each subagent returns `[{"page","text"}]`;
 `pdf_map_assemble("doc.pdf", "results.json")` returns
-`{pages:[{page,text,n_chars,image_path}], n_pages}` in page order. Nothing is
+`{pages:[{page,text,n_chars,image_path}], n_pages, missing_pages}` in page order. Nothing is
 filtered out, so no relevant page is missed. Then pick pages and `Read` them.
 
 ## Recipe — structured extraction (exhaustive list of X)
@@ -329,7 +332,7 @@ Pull the same fields from every page, in parallel, with `pdf_extract_prepare` /
 `[{"page","data":{…}}]`, then flatten + dedupe in your own context:
 
 ```bash
-python3 - <<'PY'
+PYTHONSAFEPATH=1 python3 - <<'PY'
 ... load k ...
 import json
 m = k.pdf_extract_prepare("paper.pdf", {
@@ -345,9 +348,9 @@ print(json.dumps(m, ensure_ascii=False, indent=1))
 PY
 # … fan out subagents (they get instruction + schema, Read text_file, return
 #    [{"page","data":{...}}]) → concatenate to results.json …
-python3 - <<'PY'
+PYTHONSAFEPATH=1 python3 - <<'PY'
 ... load k ...
-rows = k.pdf_extract_assemble("results.json")
+rows = k.pdf_extract_assemble("results.json", path="paper.pdf")  # path: a row for each page with no result
 figs = [(r["page"], f) for r in rows for f in (r["data"] or {}).get("figures", [])]
 for pg, f in figs:
     print(pg, f.get("label"), "—", (f.get("caption") or "")[:80])
@@ -396,8 +399,8 @@ image-mode work files carry `image_paths` for the subagent to `Read`.
 on Sonnet (`model: "sonnet"` on the `Agent` call — the latest Sonnet on the
 Anthropic API): Opus- and Fable-class models cost more per token and add
 nothing to recall-complete per-page pulls. Token usage isn't visible to the
-kernel (the calls run inside subagents), so `pdf_scan_cost` reports only
-`n_calls`/`n_errors`, not tokens. For a very large document, scan a subset via
+kernel (the calls run inside subagents), so `pdf_scan_cost` reports
+`n_calls`/`n_errors` and leaves the token fields `None` (unknown, not zero). For a very large document, scan a subset via
 `pages=range(1, n, 3)`, but stride sampling **can miss** a narrow relevant span
 — prefer `pdf_outline` → read the section when the document has structure.
 
@@ -415,6 +418,15 @@ process**. Derived assets persist on disk under
 | `work/{job}/` | fan-out work files             |
 
 so a re-render, a re-extract, or a re-prepare after a crash is cheap. The dir is
-keyed on mtime, so editing the PDF invalidates every stale asset. These are
-scratch artifacts for the agent to `Read`, not a deliverable — nothing is
-written outside `.cache/` unless you ask for it.
+keyed on mtime, so editing the PDF invalidates every stale asset. A render or
+extracted image already there is reused only if this kernel wrote it: each
+carries a `.mac` sidecar, an HMAC of its bytes under a per-user key kept outside
+the working folder (`$XDG_CACHE_HOME/ccsci/pdf-explore.key`, by default under
+`~/.cache`, made on first use). Where that key cannot be made or read — an
+unwritable folder, a key others can read — nothing is reused and every render
+is redone. A file
+planted under a cache name — a `.cache` committed to a repository or unpacked
+from an archive — a symlink, or an edited file is rendered again instead, and
+nothing is ever written through a symlink. These are scratch artifacts for the
+agent to `Read`, not a deliverable — apart from that key, nothing is written
+outside `.cache/` unless you ask for it.

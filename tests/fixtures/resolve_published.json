@@ -1,0 +1,612 @@
+{
+ "_recorded": "literature-review resolve_published lookups, live 2026-12-16 (OpenAlex works, Crossref works and search); bodies trimmed to the fields the kernel reads",
+ "responses": {
+  "https://api.openalex.org/works?search=Attention%20Is%20All%20You%20Need&per-page=5&select=doi,title,primary_location,locations": {
+   "results": [
+    {
+     "doi": "https://doi.org/10.48550/arxiv.1706.03762",
+     "title": "Attention Is All You Need",
+     "primary_location": {
+      "landing_page_url": "https://proceedings.neurips.cc/paper_files/paper/2017/hash/3f5ee243547dee91fbd053c1c4a845aa-Abstract.html",
+      "version": "publishedVersion",
+      "source": {
+       "display_name": "neural information processing systems",
+       "type": "conference"
+      }
+     },
+     "locations": [
+      {
+       "landing_page_url": "https://proceedings.neurips.cc/paper_files/paper/2017/hash/3f5ee243547dee91fbd053c1c4a845aa-Abstract.html",
+       "version": "publishedVersion",
+       "source": {
+        "display_name": "neural information processing systems",
+        "type": "conference"
+       }
+      },
+      {
+       "landing_page_url": "http://arxiv.org/abs/1706.03762",
+       "version": "submittedVersion",
+       "source": {
+        "display_name": "arXiv",
+        "type": "repository"
+       }
+      },
+      {
+       "landing_page_url": "https://doi.org/10.65215/r5bs2d54",
+       "version": "submittedVersion",
+       "source": null
+      },
+      {
+       "landing_page_url": "https://doi.org/10.65215/2q58a426",
+       "version": "submittedVersion",
+       "source": null
+      },
+      {
+       "landing_page_url": "https://doi.org/10.65215/ctdc8e75",
+       "version": "submittedVersion",
+       "source": null
+      },
+      {
+       "landing_page_url": "https://doi.org/10.65215/mdcm8z23",
+       "version": "submittedVersion",
+       "source": null
+      },
+      {
+       "landing_page_url": "https://doi.org/10.65215/ne77pf66",
+       "version": "submittedVersion",
+       "source": null
+      },
+      {
+       "landing_page_url": "https://doi.org/10.65215/nxvz2v36",
+       "version": "submittedVersion",
+       "source": null
+      },
+      {
+       "landing_page_url": "https://doi.org/10.65215/pc26a033",
+       "version": "submittedVersion",
+       "source": null
+      },
+      {
+       "landing_page_url": "https://doi.org/10.65215/ysbyhc05",
+       "version": "submittedVersion",
+       "source": null
+      }
+     ]
+    },
+    {
+     "doi": "https://doi.org/10.1109/icassp39728.2021.9413901",
+     "title": "Attention Is All You Need In Speech Separation",
+     "primary_location": {
+      "landing_page_url": "https://doi.org/10.1109/icassp39728.2021.9413901",
+      "version": "publishedVersion",
+      "source": {
+       "display_name": "IEEE International Conference on Acoustics Speech and Signal Processing",
+       "type": "conference"
+      }
+     },
+     "locations": [
+      {
+       "landing_page_url": "https://doi.org/10.1109/icassp39728.2021.9413901",
+       "version": "publishedVersion",
+       "source": {
+        "display_name": "IEEE International Conference on Acoustics Speech and Signal Processing",
+        "type": "conference"
+       }
+      },
+      {
+       "landing_page_url": "http://arxiv.org/abs/2010.13154",
+       "version": "submittedVersion",
+       "source": {
+        "display_name": "arXiv",
+        "type": "repository"
+       }
+      }
+     ]
+    },
+    {
+     "doi": "https://doi.org/10.1609/aaai.v34i07.6693",
+     "title": "Channel Attention Is All You Need for Video Frame Interpolation",
+     "primary_location": {
+      "landing_page_url": "https://doi.org/10.1609/aaai.v34i07.6693",
+      "version": "publishedVersion",
+      "source": {
+       "display_name": "Proceedings of the AAAI Conference on Artificial Intelligence",
+       "type": "conference"
+      }
+     },
+     "locations": [
+      {
+       "landing_page_url": "https://doi.org/10.1609/aaai.v34i07.6693",
+       "version": "publishedVersion",
+       "source": {
+        "display_name": "Proceedings of the AAAI Conference on Artificial Intelligence",
+        "type": "conference"
+       }
+      },
+      {
+       "landing_page_url": "https://ojs.aaai.org/index.php/AAAI/article/view/6693",
+       "version": "publishedVersion",
+       "source": {
+        "display_name": "AAAI Publications (The Association for the Advancement of Artificial Intelligence (AAAI))",
+        "type": "repository"
+       }
+      }
+     ]
+    },
+    {
+     "doi": "https://doi.org/10.1201/9781003561460-19",
+     "title": "Attention Is All You Need",
+     "primary_location": {
+      "landing_page_url": "https://doi.org/10.1201/9781003561460-19",
+      "version": "publishedVersion",
+      "source": {
+       "display_name": "Routledge eBooks",
+       "type": "ebook platform"
+      }
+     },
+     "locations": [
+      {
+       "landing_page_url": "https://doi.org/10.1201/9781003561460-19",
+       "version": "publishedVersion",
+       "source": {
+        "display_name": "Routledge eBooks",
+        "type": "ebook platform"
+       }
+      }
+     ]
+    },
+    {
+     "doi": "https://doi.org/10.1093/bib/bbad467",
+     "title": "Attention is all you need: utilizing attention in AI-enabled drug discovery",
+     "primary_location": {
+      "landing_page_url": "https://doi.org/10.1093/bib/bbad467",
+      "version": "publishedVersion",
+      "source": {
+       "display_name": "Briefings in Bioinformatics",
+       "type": "journal"
+      }
+     },
+     "locations": [
+      {
+       "landing_page_url": "https://doi.org/10.1093/bib/bbad467",
+       "version": "publishedVersion",
+       "source": {
+        "display_name": "Briefings in Bioinformatics",
+        "type": "journal"
+       }
+      },
+      {
+       "landing_page_url": "https://www.ncbi.nlm.nih.gov/pmc/articles/10772984",
+       "version": "publishedVersion",
+       "source": {
+        "display_name": "PubMed Central",
+        "type": "repository"
+       }
+      },
+      {
+       "landing_page_url": "https://pubmed.ncbi.nlm.nih.gov/38189543",
+       "version": "publishedVersion",
+       "source": {
+        "display_name": "PubMed",
+        "type": "repository"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "https://api.crossref.org/works/10.1109/icassp39728.2021.9413901": {
+   "message": {
+    "DOI": "10.1109/icassp39728.2021.9413901",
+    "type": "proceedings-article",
+    "title": [
+     "Attention Is All You Need In Speech Separation"
+    ],
+    "author": [
+     {
+      "given": "Cem",
+      "family": "Subakan"
+     },
+     {
+      "given": "Mirco",
+      "family": "Ravanelli"
+     },
+     {
+      "given": "Samuele",
+      "family": "Cornell"
+     },
+     {
+      "given": "Mirko",
+      "family": "Bronzi"
+     },
+     {
+      "given": "Jianyuan",
+      "family": "Zhong"
+     }
+    ],
+    "container-title": [
+     "ICASSP 2021 - 2021 IEEE International Conference on Acoustics, Speech and Signal Processing (ICASSP)"
+    ],
+    "published": {
+     "date-parts": [
+      [
+       2021,
+       6,
+       6
+      ]
+     ]
+    },
+    "issued": {
+     "date-parts": [
+      [
+       2021,
+       6,
+       6
+      ]
+     ]
+    }
+   }
+  },
+  "https://api.crossref.org/works/10.1201/9781003561460-19": {
+   "message": {
+    "DOI": "10.1201/9781003561460-19",
+    "type": "book-chapter",
+    "title": [
+     "Attention Is All You Need"
+    ],
+    "author": [
+     {
+      "given": "J. Mark",
+      "family": "Bishop"
+     },
+     {
+      "given": "Gabriel",
+      "family": "Seiberth"
+     }
+    ],
+    "container-title": [
+     "Driving Intelligence: The Green Book"
+    ],
+    "published": {
+     "date-parts": [
+      [
+       2025,
+       10,
+       31
+      ]
+     ]
+    },
+    "issued": {
+     "date-parts": [
+      [
+       2025,
+       10,
+       31
+      ]
+     ]
+    }
+   }
+  },
+  "https://api.crossref.org/works?query.bibliographic=Attention%20Is%20All%20You%20Need%20Ashish%20Vaswani&rows=1": {
+   "message": {
+    "items": [
+     {
+      "DOI": "10.65215/r5bs2d54",
+      "type": "posted-content",
+      "subtype": "preprint",
+      "title": [
+       "Attention Is All You Need"
+      ],
+      "author": [
+       {
+        "given": "Ashish",
+        "family": "Vaswani"
+       },
+       {
+        "given": "Noam",
+        "family": "Shazeer"
+       },
+       {
+        "given": "Niki",
+        "family": "Parmar"
+       },
+       {
+        "given": "Jakob",
+        "family": "Uszkoreit"
+       },
+       {
+        "given": "Llion",
+        "family": "Jones"
+       },
+       {
+        "given": "Aidan",
+        "family": "N.Gomez"
+       },
+       {
+        "given": "Lukasz",
+        "family": "Kaiser"
+       },
+       {
+        "given": "Illia",
+        "family": "Polosukhin"
+       }
+      ],
+      "published": {
+       "date-parts": [
+        [
+         2025,
+         11,
+         13
+        ]
+       ]
+      },
+      "issued": {
+       "date-parts": [
+        [
+         2025,
+         11,
+         13
+        ]
+       ]
+      }
+     }
+    ]
+   }
+  },
+  "https://api.crossref.org/works/10.65215/r5bs2d54": {
+   "message": {
+    "DOI": "10.65215/r5bs2d54",
+    "type": "posted-content",
+    "subtype": "preprint",
+    "title": [
+     "Attention Is All You Need"
+    ],
+    "author": [
+     {
+      "given": "Ashish",
+      "family": "Vaswani"
+     },
+     {
+      "given": "Noam",
+      "family": "Shazeer"
+     },
+     {
+      "given": "Niki",
+      "family": "Parmar"
+     },
+     {
+      "given": "Jakob",
+      "family": "Uszkoreit"
+     },
+     {
+      "given": "Llion",
+      "family": "Jones"
+     },
+     {
+      "given": "Aidan",
+      "family": "N.Gomez"
+     },
+     {
+      "given": "Lukasz",
+      "family": "Kaiser"
+     },
+     {
+      "given": "Illia",
+      "family": "Polosukhin"
+     }
+    ],
+    "container-title": [],
+    "published": {
+     "date-parts": [
+      [
+       2025,
+       11,
+       13
+      ]
+     ]
+    },
+    "issued": {
+     "date-parts": [
+      [
+       2025,
+       11,
+       13
+      ]
+     ]
+    }
+   }
+  },
+  "https://api.openalex.org/works/doi:10.48550/arXiv.1512.03385?select=doi,title,primary_location,locations": {
+   "doi": "https://doi.org/10.48550/arxiv.1512.03385",
+   "title": "Deep Residual Learning for Image Recognition",
+   "primary_location": {
+    "landing_page_url": "http://arxiv.org/abs/1512.03385",
+    "version": "submittedVersion",
+    "source": {
+     "display_name": "arXiv",
+     "type": "repository"
+    }
+   },
+   "locations": [
+    {
+     "landing_page_url": "http://arxiv.org/abs/1512.03385",
+     "version": "submittedVersion",
+     "source": {
+      "display_name": "arXiv",
+      "type": "repository"
+     }
+    }
+   ]
+  },
+  "https://api.openalex.org/works?search=Deep%20Residual%20Learning%20for%20Image%20Recognition&per-page=5&select=doi,title,primary_location,locations": {
+   "results": [
+    {
+     "doi": "https://doi.org/10.1109/cvpr.2016.90",
+     "title": "Deep Residual Learning for Image Recognition",
+     "primary_location": {
+      "landing_page_url": "https://doi.org/10.1109/cvpr.2016.90",
+      "version": "publishedVersion",
+      "source": {
+       "display_name": "IEEE Computer Society Conference on Computer Vision and Pattern Recognition/Proceedings - IEEE Computer Society Conference on Computer Vision and Pattern Recognition/Proceedings",
+       "type": "conference"
+      }
+     },
+     "locations": [
+      {
+       "landing_page_url": "https://doi.org/10.1109/cvpr.2016.90",
+       "version": "publishedVersion",
+       "source": {
+        "display_name": "IEEE Computer Society Conference on Computer Vision and Pattern Recognition/Proceedings - IEEE Computer Society Conference on Computer Vision and Pattern Recognition/Proceedings",
+        "type": "conference"
+       }
+      },
+      {
+       "landing_page_url": "https://jglobal.jst.go.jp/detail?JGLOBAL_ID=201602272663814210",
+       "version": null,
+       "source": {
+        "display_name": "IEEE Conference Proceedings",
+        "type": "conference"
+       }
+      }
+     ]
+    },
+    {
+     "doi": "https://doi.org/10.48550/arxiv.1512.03385",
+     "title": "Deep Residual Learning for Image Recognition",
+     "primary_location": {
+      "landing_page_url": "http://arxiv.org/abs/1512.03385",
+      "version": "submittedVersion",
+      "source": {
+       "display_name": "arXiv",
+       "type": "repository"
+      }
+     },
+     "locations": [
+      {
+       "landing_page_url": "http://arxiv.org/abs/1512.03385",
+       "version": "submittedVersion",
+       "source": {
+        "display_name": "arXiv",
+        "type": "repository"
+       }
+      }
+     ]
+    },
+    {
+     "doi": "https://doi.org/10.3390/app12188972",
+     "title": "Deep Residual Learning for Image Recognition: A Survey",
+     "primary_location": {
+      "landing_page_url": "https://doi.org/10.3390/app12188972",
+      "version": "publishedVersion",
+      "source": {
+       "display_name": "Applied Sciences",
+       "type": "journal"
+      }
+     },
+     "locations": [
+      {
+       "landing_page_url": "https://doi.org/10.3390/app12188972",
+       "version": "publishedVersion",
+       "source": {
+        "display_name": "Applied Sciences",
+        "type": "journal"
+       }
+      },
+      {
+       "landing_page_url": "https://doaj.org/article/ebb2e4c338dd4079948b6608174aa7fc",
+       "version": "publishedVersion",
+       "source": {
+        "display_name": "DOAJ (DOAJ: Directory of Open Access Journals)",
+        "type": "repository"
+       }
+      }
+     ]
+    },
+    {
+     "doi": "https://doi.org/10.1109/itnec.2017.8284852",
+     "title": "FPGA accelerates deep residual learning for image recognition",
+     "primary_location": {
+      "landing_page_url": "https://doi.org/10.1109/itnec.2017.8284852",
+      "version": "publishedVersion",
+      "source": {
+       "display_name": "IEEE Information Technology, Networking, Electronic and Automation Control Conference (ITNEC)",
+       "type": "conference"
+      }
+     },
+     "locations": [
+      {
+       "landing_page_url": "https://doi.org/10.1109/itnec.2017.8284852",
+       "version": "publishedVersion",
+       "source": {
+        "display_name": "IEEE Information Technology, Networking, Electronic and Automation Control Conference (ITNEC)",
+        "type": "conference"
+       }
+      }
+     ]
+    },
+    {
+     "doi": null,
+     "title": "Test Publication / Deep Residual Learning for Image Recognition",
+     "primary_location": {
+      "landing_page_url": "https://test.brainlife.io/pub/5f36f6ef873efa561dfa0a0d",
+      "version": null,
+      "source": null
+     },
+     "locations": [
+      {
+       "landing_page_url": "https://test.brainlife.io/pub/5f36f6ef873efa561dfa0a0d",
+       "version": null,
+       "source": null
+      }
+     ]
+    }
+   ]
+  },
+  "https://api.crossref.org/works/10.1109/cvpr.2016.90": {
+   "message": {
+    "DOI": "10.1109/cvpr.2016.90",
+    "type": "proceedings-article",
+    "title": [
+     "Deep Residual Learning for Image Recognition"
+    ],
+    "author": [
+     {
+      "given": "Kaiming",
+      "family": "He"
+     },
+     {
+      "given": "Xiangyu",
+      "family": "Zhang"
+     },
+     {
+      "given": "Shaoqing",
+      "family": "Ren"
+     },
+     {
+      "given": "Jian",
+      "family": "Sun"
+     }
+    ],
+    "container-title": [
+     "2016 IEEE Conference on Computer Vision and Pattern Recognition (CVPR)"
+    ],
+    "published": {
+     "date-parts": [
+      [
+       2016,
+       6
+      ]
+     ]
+    },
+    "issued": {
+     "date-parts": [
+      [
+       2016,
+       6
+      ]
+     ]
+    }
+   }
+  }
+ }
+}

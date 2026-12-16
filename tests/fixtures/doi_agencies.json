@@ -1,0 +1,78 @@
+{
+ "_recorded": "GET https://doi.org/doiRA/<DOI> and https://api.datacite.org/dois/<DOI>, 2026-12-16; DataCite records trimmed to the fields the ccsci kernels read",
+ "doiRA": {
+  "10.1126/science.1094515": [
+   {
+    "DOI": "10.1126/science.1094515",
+    "RA": "Crossref"
+   }
+  ],
+  "10.11501/3050478": [
+   {
+    "DOI": "10.11501/3050478",
+    "RA": "JaLC"
+   }
+  ],
+  "10.5281/zenodo.21221608": [
+   {
+    "DOI": "10.5281/zenodo.21221608",
+    "RA": "DataCite"
+   }
+  ],
+  "10.9999/definitely-not-a-doi": [
+   {
+    "DOI": "10.9999/definitely-not-a-doi",
+    "status": "DOI does not exist"
+   }
+  ]
+ },
+ "datacite": {
+  "10.5281/zenodo.21221608": {
+   "data": {
+    "id": "10.5281/zenodo.21221608",
+    "type": "dois",
+    "attributes": {
+     "doi": "10.5281/zenodo.21221608",
+     "titles": [
+      {
+       "title": "CaCO3-PINN: A Standalone Process Simulator and NumPy Inference Engine for Calcium Carbonate Crystallization Fouling"
+      }
+     ],
+     "creators": [
+      {
+       "name": "Cartaxo, Samuel Jorge Marques",
+       "givenName": "Samuel Jorge Marques",
+       "familyName": "Cartaxo",
+       "nameType": "Personal"
+      },
+      {
+       "name": "Saboia, Filipe Fonseca",
+       "givenName": "Filipe Fonseca",
+       "familyName": "Saboia",
+       "nameType": "Personal"
+      },
+      {
+       "name": "Pereira, Cauane Soares",
+       "givenName": "Cauane Soares",
+       "familyName": "Pereira",
+       "nameType": "Personal"
+      },
+      {
+       "name": "Sousa, Joao Gabriel Pinheiro",
+       "givenName": "Joao Gabriel Pinheiro",
+       "familyName": "Sousa",
+       "nameType": "Personal"
+      }
+     ],
+     "publicationYear": 2026,
+     "types": {
+      "resourceTypeGeneral": "Software",
+      "bibtex": "misc"
+     },
+     "publisher": "Zenodo",
+     "container": {}
+    }
+   }
+  }
+ }
+}

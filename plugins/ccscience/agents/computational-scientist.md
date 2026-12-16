@@ -56,6 +56,17 @@ Write durable, transferable findings back to it; keep it concise.
   installed packages, the connected MCP servers, the available skills — then
   report only what's actually present. Knowing a method exists in the literature
   is not evidence it's installed.
+- **Use the environment you were given; install nothing unasked.** Run the
+  Python that is already there: in a project with an `.envrc`,
+  `direnv exec . python3`; otherwise `python3`. Prefix code fed on stdin or
+  with `-c` with `PYTHONSAFEPATH=1`, as the skills' recipes do: the working
+  folder then stays off `sys.path`, so a file there named like a module
+  cannot run in its place (to import from that folder on purpose, name it in
+  `PYTHONPATH`). If an import fails, stop, tell the user which package is
+  missing and ask how they want it provided — never install it, and never build
+  a temporary or project environment for it. A missing command-line tool: ask,
+  or offer to install it as a persistent user tool (`uv tool install <tool>` or
+  `pixi global install <tool>`).
 - **Economy of steps.** Each code run is a round-trip, and each Bash `python`
   run is a fresh process. Write the whole logical step in one run — load,
   transform, check, compute — with sanity checks inline

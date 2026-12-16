@@ -8,7 +8,7 @@ adversarial composite review — is done by the AGENT: inline for the
 orchestration, and fanned out over subagents (one per panel, one for the
 review) as described in SKILL.md. The helpers here are deterministic:
 
-    geometry — grid_geom / panel_px / panel_xy / compose_crops
+    geometry — grid_geom / panel_px / panel_figsize / panel_xy / compose_crops
     compose  — compose_figure (tile panel PNGs + stamp panel letters)
     schemas  — figure_outline_schema / review_schema
     prompts  — panel_task / composite_review_task / derive_outline_task
@@ -17,7 +17,7 @@ review) as described in SKILL.md. The helpers here are deterministic:
 
 Load by importing this file by path — it has zero import-time side effects and
 defers the PIL import into compose_figure. Deps for compose_figure/rendering:
-``pip install pillow``.
+pillow (ask the user if it is missing).
 """
 
 
@@ -79,9 +79,20 @@ def panel_xy(outline, letter, dpi=300, gutter_mm=4):
     return p["col"] * (colw + g), row_y[p["row"]]
 
 
+def panel_figsize(outline, letter, dpi=300, gutter_mm=4):
+    """The ``figsize`` (inches) that saves panel ``letter`` at exactly
+    :func:`panel_px` pixels. matplotlib sizes the canvas as int(figsize * dpi),
+    so ``w / dpi`` rounded to a few decimals can land a hair under and lose a
+    pixel (about a third of widths on matplotlib 3.11.2); aiming half a pixel over
+    makes the truncation land on ``w`` whatever the rounding (4 decimals)."""
+    w, h = panel_px(outline, letter, dpi, gutter_mm)
+    return round((w + 0.5) / dpi, 4), round((h + 0.5) / dpi, 4)
+
+
 def panel_task(outline, letter, fig_label="Figure", rules_ref="(load `figure-style`)"):
     p = next(q for q in outline["panels"] if q["letter"] == letter)
     w, h = panel_px(outline, letter)
+    fw, fh = panel_figsize(outline, letter)
     neighbours = ", ".join(
         f"{q['letter']}={q['role']}:{q['chart_family']}" for q in outline["panels"] if q["letter"] != letter
     )
@@ -139,7 +150,7 @@ Neighbours: {neighbours}
 - Python/matplotlib. Load `figure-style`, call `apply_figure_style()`,
   then **immediately** `import matplotlib as mpl; mpl.rcParams['savefig.bbox']=None` (the style helper
   sets it to `'tight'`, which silently resizes the canvas).
-- `fig = plt.figure(figsize=({w / 300:.3f},{h / 300:.3f}), dpi=300)`; `fig.savefig('panel_{letter}.png', dpi=300, transparent=True)`. **No `bbox_inches='tight'`, no `plt.tight_layout()`, no `constrained_layout`** — they change pixel dimensions. Use `fig.subplots_adjust(...)` only.
+- `fig = plt.figure(figsize=({fw:.4f},{fh:.4f}), dpi=300)` (half a pixel over {w}×{h}: matplotlib truncates); `fig.savefig('panel_{letter}.png', dpi=300, transparent=True)`. **No `bbox_inches='tight'`, no `plt.tight_layout()`, no `constrained_layout`** — they change pixel dimensions. Use `fig.subplots_adjust(...)` only.
 - Reserve top-left ~10×6 mm clear for the composer's panel letter. Do NOT draw your own.
 - **§9 Render-then-verify:** after savefig, (a) `from PIL import Image; assert
   Image.open('panel_{letter}.png').size==({w},{h})` — if not, you used tight_layout/
@@ -200,7 +211,7 @@ def compose_figure(
         canvas.paste(im, (x, y), im)
         stamp = L.lower() if letter_case == "lower" else L.upper()
         draw.text((x + int(1.5 / 25.4 * dpi), y + int(1 / 25.4 * dpi)), stamp, fill="black", font=ft)
-    canvas.save(out_path)
+    canvas.save(out_path, dpi=(dpi, dpi))  # without it, layout tools read 72 dpi
     return out_path, (W, H)
 
 

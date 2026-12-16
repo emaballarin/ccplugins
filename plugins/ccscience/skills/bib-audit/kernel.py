@@ -475,12 +475,44 @@ _GAP = {
     "api.semanticscholar.org": 1.1,
     "sparql.dblp.org": 1.0,
     "api.openalex.org": 0.2,
+    "doi.org": 0.2,
 }
 """Minimum seconds between two requests to one host: arXiv asks for 3 s, and
 OpenReview allows 20 requests a minute on api2 and 5 on the older api
 (`ratelimit-policy: 20;w=60`, `5;w=60`)."""
 
 _RETRY_CODES = (429, 500, 502, 503, 504)
+
+_CHALLENGE_PAGE = re.compile(
+    r"cf_chl_opt|__cf_chl_|<title>[^<]*(?:just a moment|attention required|access denied|checking your browser"
+    r"|making sure you|bot check|are you a robot|ddos-guard)",
+    re.IGNORECASE,
+)
+"""Marks of a bot-check or challenge page (Cloudflare's challenge options, a
+challenge page's title, DDoS-Guard, Anubis's "Making sure you're not a bot", a
+proxy's denial) where a real page was expected. A page merely mentioning such a
+word, or loading Cloudflare's beacon, is not one."""
+
+
+def _challenge(body: str, expect_json: bool, expect: str | None) -> bool:
+    """Whether `body` is not the content asked for — a challenge page, an empty
+    or plain-text answer ("Rate exceeded.") — and so must be neither used nor
+    cached: JSON that is not an object or an array; an arXiv Atom feed
+    (`expect` "xml") with no `<feed` (a feed's own entry titles are papers'
+    titles, never read for a challenge's marks); BibTeX that is empty or does
+    not start with `@` or `%`; HTML with no tag or with a challenge page's
+    marks. A byte-order mark before the content is ignored."""
+    text = body.lstrip().lstrip("\ufeff").lstrip()
+    if expect_json:
+        return text[:1] not in ("{", "[")
+    if expect == "xml":
+        return "<feed" not in text[:4000]
+    if expect == "bibtex":
+        return text[:1] not in ("@", "%")
+    if expect == "html":
+        return "<" not in text[:4000] or bool(_CHALLENGE_PAGE.search(text[:20000]))
+    return False
+
 
 _BEST_EFFORT = frozenset({"api.semanticscholar.org"})
 """Sources that without credentials mostly refuse service (Semantic Scholar's
@@ -656,19 +688,48 @@ class Net:
         self.not_before: dict[str, float] = {}
         self.down: set[str] = set()
         self.bodies: dict[str, str | None] = {}
+        self.skips: dict[str, frozenset] = {}  # URL → the hosts whose failure its fetch met
+        self.once_skips: dict[tuple, frozenset] = {}  # `once` key → the same, for its computation
+        self.read_at: dict[str, float] = {}  # URL → when its body was read (from the cache: then)
         self.parsed: dict[tuple, object] = {}
         self._lock = threading.Lock()
         self._locks: dict[tuple, Any] = {}
         self._tls = threading.local()
 
     def begin(self) -> None:
-        """Start tracking, for the calling thread, whether a request met a host
-        that was taken out of the run (see `missed`)."""
-        self._tls.skipped = False
+        """Start tracking, for the calling thread, which hosts failed or refused
+        a request whose answer counts (see `missed`)."""
+        self._tls.hosts = set()
+
+    def _hosts(self) -> set:
+        if not hasattr(self._tls, "hosts"):
+            self._tls.hosts = set()
+        return self._tls.hosts
 
     def missed(self) -> bool:
-        """Whether this thread asked a skipped host since `begin`."""
-        return bool(getattr(self._tls, "skipped", False))
+        """Whether this thread met such a failure since `begin`: a host taken out
+        of the run, a refusal, a challenge page, or (offline) an uncached answer."""
+        return bool(self._hosts())
+
+    def missed_hosts(self) -> list[str]:
+        """The hosts behind `missed`, sorted."""
+        return sorted(self._hosts())
+
+    def _miss(self, host: str) -> None:
+        if self._counts(host):
+            self._hosts().add(host)
+
+    def track(self, compute) -> tuple[Any, frozenset]:
+        """Run `compute` and return its result with the hosts that failed during
+        it, leaving the caller's own tracking as it was plus those hosts."""
+        before = set(self._hosts())
+        self._tls.hosts = set()
+        try:
+            result = compute()
+            got = frozenset(self._tls.hosts)
+        finally:
+            self._tls.hosts = before | set(getattr(self._tls, "hosts", set()))
+        return result, got
 
     def _lock_for(self, key: tuple):
         import threading
@@ -681,7 +742,9 @@ class Net:
         megabytes and many entries consult the same one."""
         with self._lock_for(("once", *key)):
             if key not in self.parsed:
-                self.parsed[key] = compute()
+                self.parsed[key], self.once_skips[key] = self.track(compute)
+            else:
+                self._hosts().update(self.once_skips.get(key, ()))  # a later asker learns of the miss
             return self.parsed[key]
 
     def _stat(self, host: str, what: str) -> None:
@@ -733,18 +796,40 @@ class Net:
         return self.cache_dir / "http" / (hashlib.sha1(key.encode()).hexdigest() + ".json")
 
     def get(
-        self, url: str, *, accept: str | None = None, ttl: float | None = None, expect_json: bool = False
+        self,
+        url: str,
+        *,
+        accept: str | None = None,
+        ttl: float | None = None,
+        expect_json: bool = False,
+        fresh: bool = False,
+        expect: str | None = None,
     ) -> str | None:
         """GET `url` → body text, or None on failure.
 
         `ttl` enables the disk cache: seconds of validity, or `float("inf")` for
-        content that never changes. A JSON endpoint answering with an HTML page is
-        treated as blocked (bot walls such as DBLP's) rather than as data."""
+        content that never changes. `fresh` bypasses both that cache and this
+        run's memo (a re-check must read the source now). A body that is not
+        what was asked for (`expect_json`, or `expect` "xml" / "bibtex" /
+        "html"; see `_challenge`) — a challenge page, an empty or plain-text
+        answer — is treated as blocked rather than as data: never used, never
+        cached, and evicted if an earlier build cached it."""
         host = urllib.parse.urlsplit(url).netloc
         with self._lock_for(("url", url)):
-            if url not in self.bodies:
-                self.bodies[url] = self._fetch(url, host, accept, ttl, expect_json)
+            if fresh:
+                body, _hosts = self.track(lambda: self._fetch(url, host, accept, None, expect_json, expect=expect))
+                return body
+            self._memo(url, lambda: self._fetch(url, host, accept, ttl, expect_json, expect=expect))
             return self.bodies[url]
+
+    def _memo(self, key: str, fetch) -> None:
+        """Fetch `key` once per run; every later asker, in any thread, learns
+        whether that fetch met a host whose absence counts (`missed`), not only
+        the thread that made it."""
+        if key not in self.bodies:
+            self.bodies[key], self.skips[key] = self.track(fetch)
+        else:
+            self._hosts().update(self.skips.get(key, ()))
 
     def post_json(self, url: str, payload, ttl: float | None = None) -> Any:
         """POST a JSON body and decode the JSON answer (object or list), memoised
@@ -755,8 +840,7 @@ class Net:
         key = f"{url}#{hashlib.sha1(data).hexdigest()}"
         host = urllib.parse.urlsplit(url).netloc
         with self._lock_for(("url", key)):
-            if key not in self.bodies:
-                self.bodies[key] = self._fetch(url, host, "application/json", ttl, True, data=data, key=key)
+            self._memo(key, lambda: self._fetch(url, host, "application/json", ttl, True, data=data, key=key))
             body = self.bodies[key]
         try:
             return json.loads(body) if body else None
@@ -772,6 +856,7 @@ class Net:
         expect_json: bool,
         data: bytes | None = None,
         key: str | None = None,
+        expect: str | None = None,
     ) -> str | None:
         """One request (GET, or POST with `data`) through the disk cache, pacing,
         credentials and retries (see `get`)."""
@@ -779,6 +864,9 @@ class Net:
         if path is not None and path.exists():
             try:
                 rec = json.loads(path.read_text())
+                if _challenge(rec["body"] or "", expect_json, expect):
+                    path.unlink()  # a challenge page an earlier build cached: never trusted again
+                    raise KeyError("evicted")
                 if time.time() - rec["t"] < ttl:
                     self._stat(host, "cached")
                     try:
@@ -787,14 +875,16 @@ class Net:
                         os.utime(path)  # "last used", for the cache's age and size limits
                     except OSError:
                         pass
+                    self.read_at[key or url] = float(rec["t"])
                     return rec["body"]
             except _CACHE_ERRORS:
                 pass
         if self.offline:
+            self._miss(host)  # an answer this lookup needed and does not have
             return None
         if host in self.down:
             self._stat(host, "skipped")
-            self._tls.skipped = self.missed() or self._counts(host)
+            self._miss(host)
             return None
         c = _contact()
         headers = {"User-Agent": (_UA + (f" (mailto:{c})" if c else "")).encode("ascii", "ignore").decode()}
@@ -829,29 +919,36 @@ class Net:
                     continue  # the server said when to come back; the pacing above waits for it
                 if e.code in _RETRY_CODES and self._strike(host):
                     self._fail(host, f"HTTP {e.code} {url} (host now skipped)")
-                    self._tls.skipped = self.missed() or self._counts(host)
+                    self._miss(host)
                     return None
                 if e.code in _RETRY_CODES and attempt < 3:
                     ra = e.headers.get("Retry-After") if e.headers else None
                     time.sleep(min(float(ra), 30.0) if ra and ra.isdigit() else 2.0 * 2**attempt)
                     continue
                 self._fail(host, f"HTTP {e.code} {url}")
+                if e.code != 404:
+                    # Only a 404 is the source's answer ("no such record"); a refusal
+                    # (403 from a bot wall or proxy, 400, 410, …) answers nothing.
+                    self._miss(host)
                 return None
             except _NET_ERRORS as e:
                 if self._strike(host):
                     self._fail(host, f"{type(e).__name__} {url} (host now skipped)")
-                    self._tls.skipped = self.missed() or self._counts(host)
+                    self._miss(host)
                     return None
                 if attempt < 3:
                     time.sleep(2.0 * 2**attempt)
                     continue
                 self._fail(host, f"{type(e).__name__} {url}")
+                self._miss(host)
                 return None
             with self._lock:
                 self.strikes[host] = 0
-            if expect_json and body.lstrip()[:1] == "<":
+            if _challenge(body, expect_json, expect):
                 self._stat(host, "blocked")
+                self._miss(host)  # a bot wall is no answer, and is never cached
                 return None
+            self.read_at[key or url] = time.time()
             if path is not None:
                 try:
                     path.parent.mkdir(parents=True, exist_ok=True)
@@ -863,9 +960,9 @@ class Net:
             return body
         return None
 
-    def get_json(self, url: str, ttl: float | None = None) -> dict | None:
+    def get_json(self, url: str, ttl: float | None = None, fresh: bool = False) -> dict | None:
         """GET a JSON object; None for failures and for any non-object body."""
-        body = self.get(url, accept="application/json", ttl=ttl, expect_json=True)
+        body = self.get(url, accept="application/json", ttl=ttl, expect_json=True, fresh=fresh)
         try:
             data = json.loads(body) if body else None
         except ValueError:
@@ -978,6 +1075,83 @@ _SERIES = re.compile(
 conference volume's own title is the useful one."""
 
 
+_DO_NOT_CITE = {
+    "retraction": "retracted",
+    "partial_retraction": "partially retracted",
+    "withdrawal": "withdrawn",
+    "removal": "removed",
+}
+"""Crossref update types that take a work, or part of it, out of the citable
+record, with the word a notice uses for each. An `expression_of_concern` is
+not one: it warns while questions are open and may be lifted, so it is noticed
+but the work stands. Corrections, errata and new versions only amend a work."""
+
+_PULLED_TITLE = re.compile(r"^\s*(?:RETRACTED|WITHDRAWN|REMOVED)(?:\s+ARTICLE)?\s*:", re.IGNORECASE)
+"""The title prefix publishers put on a work they pulled: a fallback for a record
+without update metadata, on records that are not themselves a notice."""
+
+
+def crossref_updates(m: dict) -> tuple[list[dict], list[dict]]:
+    """(updates, notice_for) from a Crossref `message`. `updates` are the notices
+    on this work: its `updated-by` entries (where Crossref and Retraction Watch
+    put them) and any `update-to` entry naming its own DOI (a publisher marking
+    the work in place). `notice_for` are the other works this record is itself a
+    notice about. Items are {"type", "doi", "date"}, one per (type, notice DOI),
+    earliest date kept, in date order."""
+    own = str(m.get("DOI") or "").lower()
+
+    def items(field: str) -> list[dict]:
+        out = []
+        for x in m.get(field) or []:
+            if isinstance(x, dict) and x.get("type"):
+                parts = ((x.get("updated") or {}).get("date-parts") or [[]])[0] or []
+                out.append({
+                    "type": str(x["type"]).lower(),
+                    "doi": str(x.get("DOI") or "").lower() or None,
+                    "date": "-".join(f"{int(p):02d}" for p in parts if p is not None) or None,
+                })
+        return out
+
+    def merged(rows: list[dict]) -> list[dict]:
+        first: dict[tuple, dict] = {}
+        for r in sorted(rows, key=lambda r: r["date"] or "9999"):
+            first.setdefault((r["type"], r["doi"]), r)
+        return list(first.values())
+
+    to = items("update-to")
+    mine = [r for r in to if r["doi"] in (own, None)]
+    # A new version or edition names its predecessor in `update-to` without being a notice.
+    about = [r for r in to if r not in mine and r["type"] not in ("new_version", "new_edition")]
+    return merged(items("updated-by") + mine), merged(about)
+
+
+def update_notices(rec: dict | None) -> list[str]:
+    """Notices for what Crossref records about the work behind `rec` (a Crossref
+    record): retracted, withdrawn or removed — never to be cited as is — and an
+    expression of concern. Empty for any other record."""
+    if not rec or rec.get("source") != "crossref":
+        return []
+    ex = rec.get("extra") or {}
+    ups = ex.get("updates") or []
+
+    def where(u: dict) -> str:
+        return ", ".join(x for x in (f"notice {u['doi']}" if u.get("doi") else "", u.get("date") or "") if x)
+
+    out = [
+        f"{_DO_NOT_CITE[u['type']]}: Crossref records a {u['type'].replace('_', ' ')} ({where(u)}); do not cite it as is"
+        for u in ups
+        if u["type"] in _DO_NOT_CITE
+    ]
+    if not out and not ex.get("notice_for") and _PULLED_TITLE.match(rec.get("title") or ""):
+        out.append("retracted: the record's title marks it pulled; do not cite it as is")
+    out += [
+        f"expression of concern ({where(u)}); cite it only with the concern stated"
+        for u in ups
+        if u["type"] == "expression_of_concern"
+    ]
+    return out
+
+
 def _crossref_record(m: dict) -> dict:
     kind = _CR_TYPES.get(m.get("type", ""), "misc")
     title = _plain((m.get("title") or [""])[0]) or ""
@@ -1007,6 +1181,7 @@ def _crossref_record(m: dict) -> dict:
     ):
         venue = event
     pages = (m.get("page") or "").replace("-", "--") or m.get("article-number")
+    updates, notice_for = crossref_updates(m)
     return _rec(
         "crossref",
         m.get("DOI", "").lower(),
@@ -1022,6 +1197,8 @@ def _crossref_record(m: dict) -> dict:
         doi=m.get("DOI", "").lower() or None,
         extra={
             "relation": m.get("relation") or {},
+            "updates": updates,
+            "notice_for": notice_for,
             "short_venue": (m.get("short-container-title") or [None])[0],
             "containers": containers,
             "event": event,
@@ -1043,24 +1220,159 @@ def _crossref_record(m: dict) -> dict:
     )
 
 
-def crossref_by_dois(net: Net, dois: list[str]) -> dict[str, dict]:
-    """DOIs → Crossref records, 20 per request (OR'd `doi:` filters)."""
+def crossref_by_dois(net: Net, dois: list[str], failed: dict | None = None) -> dict[str, dict]:
+    """DOIs → Crossref records, 20 per request (OR'd `doi:` filters). DOIs whose
+    request met a failure go into `failed` (DOI → hosts), for the entries they concern."""
     out: dict[str, dict] = {}
     plain = [d for d in dict.fromkeys(x.lower() for x in dois) if "," not in d]
     odd = [d for d in dict.fromkeys(x.lower() for x in dois) if "," in d]
     for i in range(0, len(plain), 20):
         chunk = plain[i : i + 20]
         q = ",".join("doi:" + d for d in chunk)
-        data = net.get_json(
-            f"https://api.crossref.org/works?filter={urllib.parse.quote(q, safe=':,/')}&rows=40", ttl=_MONTH
-        )
+        url = f"https://api.crossref.org/works?filter={urllib.parse.quote(q, safe=':,/')}&rows=40"
+        data = net.get_json(url, ttl=_MONTH)
+        _add_failed(failed, chunk, net.skips.get(url))
         for m in ((data or {}).get("message") or {}).get("items") or []:
-            out[m.get("DOI", "").lower()] = _crossref_record(m)
+            out[m.get("DOI", "").lower()] = _read_at(_crossref_record(m), net, url)
     for d in odd:
-        data = net.get_json("https://api.crossref.org/works/" + urllib.parse.quote(d, safe="/"), ttl=_MONTH)
+        url = "https://api.crossref.org/works/" + urllib.parse.quote(d, safe="/")
+        data = net.get_json(url, ttl=_MONTH)
+        _add_failed(failed, [d], net.skips.get(url))
         if data and data.get("message"):
-            out[d] = _crossref_record(data["message"])
+            out[d] = _read_at(_crossref_record(data["message"]), net, url)
     return out
+
+
+def _read_at(rec: dict, net: Net, url: str) -> dict:
+    """`rec` with `extra.read_at`: when the response it came from was read (an
+    HTTP-cache hit is as old as the cache entry), which dates its update marks."""
+    rec["extra"]["read_at"] = net.read_at.get(url)
+    return rec
+
+
+_DOI_RA = "https://doi.org/doiRA/"
+
+
+def doi_agencies(net: Net, dois: list[str], failed: dict | None = None) -> dict[str, str | None]:
+    """Each DOI's registration agency, from doi.org's public lookup (`doiRA`, 20
+    DOIs a request, cached a day): "crossref", "datacite", another agency's
+    name in lower case ("jalc", "medra", …), or "none" when doi.org says the DOI
+    does not exist. None when the lookup failed; such a DOI is asked of
+    Crossref, as before there was a lookup. DOIs whose request failed go into
+    `failed` (DOI → the hosts that failed), for the entries they concern."""
+    found: dict[str, str] = {}
+    uniq = list(dict.fromkeys(d.lower() for d in dois if d))
+    plain = [d for d in uniq if "," not in d]  # a comma separates DOIs in the request
+    batches = [plain[i : i + 20] for i in range(0, len(plain), 20)] + [[d] for d in uniq if "," in d]
+    for chunk in batches:
+        url = _DOI_RA + ",".join(urllib.parse.quote(d, safe="/") for d in chunk)
+        body = net.get(url, accept="application/json", ttl=86400.0, expect_json=True)  # a day: DOIs get registered
+        _add_failed(failed, chunk, net.skips.get(url))
+        try:
+            data = json.loads(body) if body else None
+        except ValueError:
+            data = None
+        for item in data if isinstance(data, list) else []:
+            if not isinstance(item, dict) or not item.get("DOI"):
+                continue
+            d = str(item["DOI"]).lower()
+            if item.get("RA"):
+                found[d] = str(item["RA"]).strip().lower()
+            elif re.search(r"not exist|invalid", str(item.get("status") or ""), re.IGNORECASE):
+                found[d] = "none"
+    return {d: found.get(d) for d in uniq}
+
+
+_DC_TYPES = {
+    "JournalArticle": "article",
+    "ConferencePaper": "inproceedings",
+    "Book": "book",
+    "BookChapter": "incollection",
+    "Dissertation": "phdthesis",
+    "Report": "techreport",
+    "Preprint": "preprint",
+}
+"""DataCite's `resourceTypeGeneral` → BibTeX type; anything else (software,
+datasets, other text) is `misc`."""
+
+
+def _datacite_work(r: dict) -> dict | None:
+    """A DataCite record of any DOI but arXiv's (Zenodo, Figshare, institutional
+    repositories, …) → a record, for checking that the DOI names the entry's
+    work. arXiv DOIs go through `_datacite_record`."""
+    a = r.get("attributes") or {}
+    doi = str(r.get("id") or a.get("doi") or "").lower()
+    if not doi or doi.startswith("10.48550/") or not a.get("titles"):
+        return None
+    kind = _DC_TYPES.get((a.get("types") or {}).get("resourceTypeGeneral") or "", "misc")
+    pub = a.get("publisher")
+    publisher = pub.get("name") if isinstance(pub, dict) else pub
+    container = (a.get("container") or {}).get("title")
+    year = a.get("publicationYear")
+    year = int(str(year)) if str(year or "").isdigit() else None
+    return _rec(
+        "datacite",
+        doi,
+        type=kind,
+        title=" ".join(str(a["titles"][0].get("title", "")).split()),
+        authors=_datacite_authors(a),
+        year=year,
+        venue=container if kind in ("article", "inproceedings", "incollection") else None,
+        publisher=publisher,
+        doi=doi,
+        extra={"years": [year] if year else [], "resource_type": (a.get("types") or {}).get("resourceTypeGeneral")},
+    )
+
+
+def datacite_by_dois(net: Net, dois: list[str], failed: dict | None = None) -> dict[str, dict]:
+    """DataCite-registered DOIs → records, one request each (cached a month);
+    DOIs whose request failed go into `failed` (DOI → hosts)."""
+    out: dict[str, dict] = {}
+    for d in dict.fromkeys(x.lower() for x in dois if x):
+        url = "https://api.datacite.org/dois/" + urllib.parse.quote(d, safe="/")
+        data = net.get_json(url, ttl=_MONTH)
+        _add_failed(failed, [d], net.skips.get(url))
+        rec = _datacite_work((data or {}).get("data") or {})
+        if rec:
+            out[d] = rec
+    return out
+
+
+UPDATES_RECHECK_DAYS = 30
+"""How long a settled entry's Crossref update marks (retraction, withdrawal, …)
+are trusted before the audit reads them again."""
+
+
+def crossref_update_marks(net: Net, dois: list[str]) -> tuple[dict[str, list[str]], set[str]]:
+    """Fresh `update_notices` for Crossref DOIs, read through the DOI filter 20 a
+    request and never from the HTTP cache (a retraction is what changed). Returns
+    (notices by DOI, the DOIs whose re-check failed: the request failed, or
+    Crossref did not return the DOI)."""
+    marks: dict[str, list[str]] = {}
+    failed: set[str] = set()
+    uniq = list(dict.fromkeys(d.lower() for d in dois if d))
+    plain = [d for d in uniq if "," not in d]
+    chunks = [plain[i : i + 20] for i in range(0, len(plain), 20)] + [[d] for d in uniq if "," in d]
+    for chunk in chunks:
+        if len(chunk) == 1 and "," in chunk[0]:
+            data = net.get_json("https://api.crossref.org/works/" + urllib.parse.quote(chunk[0], safe="/"), fresh=True)
+            items = [data["message"]] if data and isinstance(data.get("message"), dict) else None
+        else:
+            q = ",".join("doi:" + d for d in chunk)
+            data = net.get_json(
+                f"https://api.crossref.org/works?filter={urllib.parse.quote(q, safe=':,/')}&rows=40", fresh=True
+            )
+            items = ((data or {}).get("message") or {}).get("items") if data else None
+        if items is None:
+            failed.update(chunk)
+            continue
+        got = {str(m.get("DOI") or "").lower(): m for m in items if isinstance(m, dict)}
+        for d in chunk:
+            if d in got:
+                marks[d] = update_notices(_crossref_record(got[d]))
+            else:
+                failed.add(d)
+    return marks, failed
 
 
 def crossref_search(
@@ -1091,8 +1403,9 @@ def _crossref_search(
         params["filter"] = f"from-pub-date:{year},until-pub-date:{year}"
     if len(params) == 1:
         return []
-    data = net.get_json("https://api.crossref.org/works?" + urllib.parse.urlencode(params), ttl=_MONTH)
-    return [_crossref_record(m) for m in ((data or {}).get("message") or {}).get("items") or []]
+    url = "https://api.crossref.org/works?" + urllib.parse.urlencode(params)
+    data = net.get_json(url, ttl=_MONTH)
+    return [_read_at(_crossref_record(m), net, url) for m in ((data or {}).get("message") or {}).get("items") or []]
 
 
 _ARXIV_ID = r"(?:\d{4}\.\d{4,5}|[a-z\-]+(?:\.[A-Z]{2})?/\d{7})"
@@ -1133,6 +1446,21 @@ def _arxiv_entry(e: str) -> dict | None:
     )
 
 
+def _datacite_authors(a: dict) -> list[dict]:
+    """Split names from a DataCite record's `creators`; an organisation (or a
+    name with no comma to split at) is kept whole, braced."""
+    authors = []
+    for c in a.get("creators") or []:
+        if c.get("familyName"):
+            authors.append({"first": c.get("givenName", ""), "von": "", "last": c["familyName"], "jr": ""})
+        elif c.get("name"):
+            org = c.get("nameType") == "Organizational" or "," not in c["name"]
+            authors.append(
+                {"first": "", "von": "", "last": "{" + c["name"] + "}", "jr": ""} if org else split_name(c["name"])
+            )
+    return authors
+
+
 def _datacite_record(r: dict) -> dict | None:
     """A DataCite record of an arXiv DOI (10.48550/arXiv.<id>) → an arXiv record.
 
@@ -1145,15 +1473,7 @@ def _datacite_record(r: dict) -> dict | None:
     if "arxiv." not in doi or not a.get("titles"):
         return None
     aid = doi.split("arxiv.", 1)[1]
-    authors = []
-    for c in a.get("creators") or []:
-        if c.get("familyName"):
-            authors.append({"first": c.get("givenName", ""), "von": "", "last": c["familyName"], "jr": ""})
-        elif c.get("name"):
-            org = c.get("nameType") == "Organizational" or "," not in c["name"]
-            authors.append(
-                {"first": "", "von": "", "last": "{" + c["name"] + "}", "jr": ""} if org else split_name(c["name"])
-            )
+    authors = _datacite_authors(a)
     submitted = sorted(
         d["date"][:10] for d in a.get("dates") or [] if d.get("dateType") == "Submitted" and d.get("date")
     )
@@ -1198,8 +1518,9 @@ def _datacite_record(r: dict) -> dict | None:
     )
 
 
-def _datacite_arxiv(net: Net, ids: list[str]) -> dict[str, dict]:
-    """Latest-version records for bare arXiv ids from DataCite, 25 per request."""
+def _datacite_arxiv(net: Net, ids: list[str], failed: dict | None = None) -> dict[str, dict]:
+    """Latest-version records for bare arXiv ids from DataCite, 25 per request;
+    ids whose last request failed go into `failed` (id → hosts)."""
     out: dict[str, dict] = {}
     for i in range(0, len(ids), 25):
         chunk = ids[i : i + 25]
@@ -1213,28 +1534,29 @@ def _datacite_arxiv(net: Net, ids: list[str]) -> dict[str, dict]:
                 out[rec["arxiv"]] = rec
     for x in ids:
         if x.lower() not in out:
-            data = net.get_json(
-                "https://api.datacite.org/dois/" + urllib.parse.quote(f"10.48550/arxiv.{x.lower()}", safe="/"),
-                ttl=86400.0,
-            )
+            url = "https://api.datacite.org/dois/" + urllib.parse.quote(f"10.48550/arxiv.{x.lower()}", safe="/")
+            data = net.get_json(url, ttl=86400.0)
+            _add_failed(failed, [x], net.skips.get(url))
             rec = _datacite_record((data or {}).get("data") or {})
             if rec:
                 out[rec["arxiv"]] = rec
     return {x: out[x.lower()] for x in ids if x.lower() in out}
 
 
-def _arxiv_api(net: Net, ids: list[str]) -> dict[str, dict]:
+def _arxiv_api(net: Net, ids: list[str], failed: dict | None = None) -> dict[str, dict]:
     """Records from the arXiv API itself, 10 per request (larger batches draw
     HTTP 503/429 after a minute's wait). Used for pinned versions only: a
-    versioned id's metadata never changes, so each is cached for good."""
+    versioned id's metadata never changes, so each is cached for good. Ids whose
+    request failed go into `failed` (id → hosts)."""
     out: dict[str, dict] = {}
     for i in range(0, len(ids), 10):
         chunk = ids[i : i + 10]
-        body = net.get(
-            "https://export.arxiv.org/api/query?"
-            + urllib.parse.urlencode({"id_list": ",".join(chunk), "max_results": str(len(chunk))}),
-            ttl=_INF,
-        )
+        url = "https://export.arxiv.org/api/query?" + urllib.parse.urlencode({
+            "id_list": ",".join(chunk),
+            "max_results": str(len(chunk)),
+        })
+        body = net.get(url, ttl=_INF, expect="xml")
+        _add_failed(failed, chunk, net.skips.get(url))
         for e in re.findall(r"<entry>(.*?)</entry>", body or "", re.DOTALL):
             r = _arxiv_entry(e)
             if r:
@@ -1242,14 +1564,15 @@ def _arxiv_api(net: Net, ids: list[str]) -> dict[str, dict]:
     return out
 
 
-def arxiv_by_ids(net: Net, ids: list[str]) -> dict[str, dict]:
+def arxiv_by_ids(net: Net, ids: list[str], failed: dict | None = None) -> dict[str, dict]:
     """arXiv ids → records: a bare id gives the latest version (from DataCite),
     `<id>vN` that exact version (from the arXiv API). `extra.updated` is the date
-    of the version described, `extra.published` that of v1."""
+    of the version described, `extra.published` that of v1. Ids whose request
+    failed go into `failed` (id → hosts)."""
     ids = list(dict.fromkeys(ids))
     pinned = [x for x in ids if re.search(r"v\d+$", x)]
     bare = [x for x in ids if x not in pinned]
-    return {**_datacite_arxiv(net, bare), **_arxiv_api(net, pinned)}
+    return {**_datacite_arxiv(net, bare, failed), **_arxiv_api(net, pinned, failed)}
 
 
 def _or_value(c: dict, k: str):
@@ -1302,6 +1625,7 @@ def arxiv_search(net: Net, title: str, author: str | None = None) -> list[dict]:
         body = net.get(
             "https://export.arxiv.org/api/query?" + urllib.parse.urlencode({"search_query": q, "max_results": "5"}),
             ttl=_MONTH,
+            expect="xml",
         )
         out = [r for r in (_arxiv_entry(e) for e in re.findall(r"<entry>(.*?)</entry>", body or "", re.DOTALL)) if r]
         if out:
@@ -1360,17 +1684,23 @@ def _s2_record(p: dict | None) -> dict | None:
     )
 
 
-def s2_batch(net: Net, ids: list[str]) -> dict[str, dict]:
+def s2_batch(net: Net, ids: list[str], failed: dict | None = None, failed_dois: dict | None = None) -> dict[str, dict]:
     """Semantic Scholar records for `DOI:…` / `ARXIV:…` ids, 500 per request, one
     request a second. Asked only with `S2_API_KEY`: the keyless shared pool
-    answers 429 to every call."""
+    answers 429 to every call. Of a batch that failed, the arXiv ids go into
+    `failed` (S2 names a preprint's published version: the lookup is incomplete)
+    and the DOIs into `failed_dois` (S2 only adds name evidence there), id → hosts."""
     out: dict[str, dict] = {}
     if "api.semanticscholar.org" not in net.auth:
         return out
     ids = list(dict.fromkeys(ids))
     for i in range(0, len(ids), 500):
         chunk = ids[i : i + 500]
-        data = net.post_json(f"{_S2}/paper/batch?fields={_S2_FIELDS}", {"ids": chunk}, ttl=_MONTH)
+        data, hosts = net.track(
+            lambda chunk=chunk: net.post_json(f"{_S2}/paper/batch?fields={_S2_FIELDS}", {"ids": chunk}, ttl=_MONTH)
+        )
+        _add_failed(failed, [k.split(":", 1)[1] for k in chunk if k.startswith("ARXIV:")], hosts)
+        _add_failed(failed_dois, [k.split(":", 1)[1].lower() for k in chunk if k.startswith("DOI:")], hosts)
         if isinstance(data, list):
             for key, p in zip(chunk, data, strict=False):
                 r = _s2_record(p)
@@ -1496,8 +1826,9 @@ def _openalex_records(w: dict) -> list[dict]:
     ]
 
 
-def openalex_by_dois(net: Net, dois: list[str]) -> dict[str, list[dict]]:
-    """DOI → OpenAlex records (byline and registry names), 100 DOIs per request."""
+def openalex_by_dois(net: Net, dois: list[str], failed: dict | None = None) -> dict[str, list[dict]]:
+    """DOI → OpenAlex records (byline and registry names), 100 DOIs per request;
+    the DOIs of a request that failed go into `failed` (DOI → hosts)."""
     out: dict[str, list[dict]] = {}
     dois = list(dict.fromkeys(d.lower() for d in dois if d and "," not in d and "|" not in d))
     for i in range(0, len(dois), 100):
@@ -1506,7 +1837,10 @@ def openalex_by_dois(net: Net, dois: list[str]) -> dict[str, list[dict]]:
             "per_page": "100",
             "select": _OA_SELECT,
         })
-        for w in (net.get_json(f"{_OPENALEX}?{q}", ttl=_MONTH) or {}).get("results") or []:
+        url = f"{_OPENALEX}?{q}"
+        data = net.get_json(url, ttl=_MONTH)
+        _add_failed(failed, dois[i : i + 100], net.skips.get(url))
+        for w in (data or {}).get("results") or []:
             recs = _openalex_records(w)
             if recs:
                 out[recs[0]["doi"] or ""] = recs
@@ -1762,7 +2096,7 @@ def _neurips_index(net: Net, year: int) -> list[dict]:
     import datetime
 
     past = year < datetime.datetime.now().astimezone().year
-    body = net.get(f"https://papers.nips.cc/paper_files/paper/{year}", ttl=_INF if past else _MONTH)
+    body = net.get(f"https://papers.nips.cc/paper_files/paper/{year}", ttl=_INF if past else _MONTH, expect="html")
     out = []
     for li in re.findall(r"<li[^>]*>(.*?)</li>", body or "", re.DOTALL):
         m = re.search(
@@ -1793,7 +2127,9 @@ def neurips_bib(net: Net, rec: dict) -> dict:
     year, h, track = rec["year"], rec["extra"]["hash"], rec["extra"].get("track", "Conference")
     ents = []
     for suffix in ("", f"-{track}"):
-        body = net.get(f"https://papers.nips.cc/paper_files/paper/{year}/file/{h}-Bibtex{suffix}.bib", ttl=_INF)
+        body = net.get(
+            f"https://papers.nips.cc/paper_files/paper/{year}/file/{h}-Bibtex{suffix}.bib", ttl=_INF, expect="bibtex"
+        )
         ents = parse_bib(body or "")["entries"]
         if ents:
             break
@@ -1817,7 +2153,7 @@ def _pmlr_volumes(net: Net) -> dict[tuple[str, int], int]:
     """(acronym, year) → PMLR volume, from the index labels ("Proceedings of ICML
     2023", "COLT 2020 Proceedings", "COLT 2019"); workshop volumes ("GRaM at ICML
     2024") do not match."""
-    body = net.get("https://proceedings.mlr.press/", ttl=_MONTH)
+    body = net.get("https://proceedings.mlr.press/", ttl=_MONTH, expect="html")
     out = {}
     for v, label in re.findall(r'<li><a href="v(\d+)"><b>Volume \d+</b></a>\s*([^<]*)</li>', body or ""):
         m = re.match(r"\s*(?:Proceedings of )?([A-Za-z][A-Za-z\-]*) ((?:19|20)\d{2})(?: Proceedings)?\s*$", label)
@@ -1833,7 +2169,7 @@ def pmlr_volume(net: Net, volume: int) -> list[dict]:
 
 def _pmlr_volume(net: Net, volume: int) -> list[dict]:
     """Every paper of one PMLR volume, from its bibliography.bib."""
-    body = net.get(f"https://proceedings.mlr.press/v{volume}/assets/bib/bibliography.bib", ttl=_INF)
+    body = net.get(f"https://proceedings.mlr.press/v{volume}/assets/bib/bibliography.bib", ttl=_INF, expect="bibtex")
     out = []
     for e in parse_bib(body or "")["entries"]:
         f = e["fields"]
@@ -1870,7 +2206,7 @@ def _jmlr_volume(net: Net, volume: int) -> list[dict]:
     import datetime
 
     past = volume < datetime.datetime.now().astimezone().year - 1999
-    body = net.get(f"https://jmlr.org/papers/v{volume}/", ttl=_INF if past else _MONTH)
+    body = net.get(f"https://jmlr.org/papers/v{volume}/", ttl=_INF if past else _MONTH, expect="html")
     out = []
     for dl in re.findall(r"<dl>(.*?)</dl>", body or "", re.DOTALL):
         t = re.search(r"<dt>(.*?)(?:</dt>|<dd>)", dl, re.DOTALL)
@@ -3045,9 +3381,11 @@ def _mangled_authors(view: dict) -> bool:
     )
 
 
-def _lookup_entry(net: Net, entry: dict, venues: list[dict], pre: dict, seen: list[dict]) -> dict:
+def _lookup_entry(
+    net: Net, entry: dict, venues: list[dict], pre: dict, seen: list[dict], ids: dict | None = None
+) -> dict:
     """The body of `lookup_entry`; every record it fetches is appended to `seen`."""
-    ids = identifiers(entry)
+    ids = dict(ids) if ids is not None else identifiers(entry)
     view = entry_view(entry)
     res: dict = {
         "status": None,
@@ -3060,13 +3398,25 @@ def _lookup_entry(net: Net, entry: dict, venues: list[dict], pre: dict, seen: li
         "ids": ids,
     }
     etype = entry["type"]
+    datacite = None
     if _mangled_authors(view):
         res["notices"].append("author list looks mangled (one braced word per name)")
 
     # A DOI must lead to this very paper; otherwise it is a wrong or fabricated link.
     if ids.get("doi"):
-        rec = pre["crossref"].get(ids["doi"])
-        if rec:
+        rec = pre["crossref"].get(ids["doi"]) or pre.get("datacite", {}).get(ids["doi"])
+        if rec and rec["source"] == "datacite":
+            # A DataCite record (Zenodo, Figshare, a repository) is never applied and
+            # never settles an entry here: the other sources are asked as usual, and
+            # only an entry none of them knows may be confirmed by it (`confirmed_by`).
+            if same_work(view, rec, linked=True) == "no":
+                res["notices"].append(
+                    f"DOI {ids['doi']} belongs to another work: “{rec['title']}” ({rec.get('publisher')}, {rec.get('year')})"
+                )
+                res["identity_failed"] = True
+            else:
+                datacite = rec
+        elif rec:
             seen.append(rec)
             g = same_work(view, rec, linked=True)
             if g != "no" and rec["type"] == "preprint":
@@ -3082,7 +3432,9 @@ def _lookup_entry(net: Net, entry: dict, venues: list[dict], pre: dict, seen: li
                     f"DOI {ids['doi']} belongs to another work: “{rec['title']}” ({rec.get('venue')}, {rec.get('year')})"
                 )
                 res["identity_failed"] = True
-        else:
+        elif pre.get("ra", {}).get(ids["doi"]) == "none":
+            res["notices"].append(f"DOI {ids['doi']} does not resolve at doi.org")
+        elif "ra" not in pre:  # a caller without the agency lookup: Crossref was the only registry asked
             res["notices"].append(f"DOI {ids['doi']} does not resolve in Crossref")
 
     arx = None
@@ -3268,6 +3620,8 @@ def _lookup_entry(net: Net, entry: dict, venues: list[dict], pre: dict, seen: li
             res.update(
                 status="queued", problem="; ".join(res["notices"]) or "no source knows this entry", candidates=near
             )
+            if not res["notices"] and datacite is not None and _datacite_confirms(view, datacite):
+                res["confirmed_by"] = f"datacite:{datacite['id']}"  # the audit settles it, outages permitting
         return res
 
     if res.get("identity_failed") and res["status"] != "queued":
@@ -3289,15 +3643,59 @@ def _lookup_entry(net: Net, entry: dict, venues: list[dict], pre: dict, seen: li
     return res
 
 
-def lookup_entry(net: Net, entry: dict, venues: list[dict], pre: dict) -> dict:
+def _doi_ra_for(res: dict, pre: dict) -> str | None:
+    """The registration agency of the DOI the cache will hold for this result
+    (the record's DOI, else the entry's): "crossref" for a Crossref record, the
+    prefetched agency otherwise, None when unknown or not registered (yet) —
+    asked again by the next re-check."""
+    rec = res.get("record") or {}
+    if rec.get("source") == "crossref":
+        return "crossref"
+    d = (rec.get("doi") or (res.get("ids") or {}).get("doi") or "").lower()
+    ra = (pre.get("ra") or {}).get(d)
+    return None if ra == "none" else ra
+
+
+def _add_failed(failed: dict | None, ids, hosts) -> None:
+    """Record that `ids` met failures at `hosts`, adding to what is known."""
+    if failed is not None and hosts:
+        for x in ids:
+            failed[x] = failed.get(x, frozenset()) | frozenset(hosts)
+
+
+def _datacite_confirms(view: dict, rec: dict) -> bool:
+    """Whether an entry's own DataCite DOI confirms it as written: the exact
+    title, the same first author, and the same year where both give one (a
+    concept DOI's record can carry a later version's year, which confirms
+    nothing)."""
+    return same_work(view, rec) == "exact" and (not view["year"] or not rec.get("year") or view["year"] == rec["year"])
+
+
+def lookup_entry(net: Net, entry: dict, venues: list[dict], pre: dict, ids: dict | None = None) -> dict:
     """Settle one entry against the sources. `pre` carries the batched lookups
-    (`crossref`, `arxiv`). Returns a result: {"status", "grade", "record",
+    (`crossref`, `arxiv`; `ra`, each DOI's registration agency, and `datacite`
+    when the audit made them). `ids` are the entry's identifiers as read before
+    `strip_entry` dropped its DOI (default: read from `entry`). A DOI no
+    registry holds is noticed only when doi.org says it does not exist. An
+    entry left queued only because no source knows it, whose own DataCite DOI
+    confirms it (`_datacite_confirms`), carries `confirmed_by`; `audit` settles
+    it as verified unless a source was down. Returns
+    a result: {"status", "grade", "record",
     "reference_year", "notices", "problem", "candidates", "ids", "evidence"} —
     `evidence` being every record met that names the same work, whatever its
     source, for `fullest_names`."""
     seen: list[dict] = []
-    res = _lookup_entry(net, entry, venues, pre, seen)
+    res = _lookup_entry(net, entry, venues, pre, seen, ids)
     view, rec = entry_view(entry), res.get("record")
+    if rec and res["status"] != "queued":
+        cr = rec if rec.get("source") == "crossref" else pre.get("crossref", {}).get((rec.get("doi") or "").lower())
+        res["update_notices"] = update_notices(cr)
+        res["notices"][:0] = res["update_notices"]
+        read_at = ((cr or {}).get("extra") or {}).get("read_at") if (cr or {}).get("source") == "crossref" else None
+        if read_at:
+            import datetime
+
+            res["updates_checked"] = datetime.date.fromtimestamp(read_at).isoformat()
     unique = {(r["source"], r["id"]): r for r in [*seen, *([rec] if rec else [])] if r and r.get("authors")}
     res["evidence"] = [r for r in unique.values() if r is rec or (compatible(view, r) and same_work(view, r) != "no")]
     return res
@@ -4113,7 +4511,7 @@ def tidy(path) -> dict:
             "ran": False,
             "duplicates": [],
             "restored": [],
-            "note": "bibtex-tidy not on PATH (npm i -g bibtex-tidy); output left untidied",
+            "note": "bibtex-tidy not on PATH (ask the user, or offer `pixi global install bibtex-tidy`); output left untidied",
         }
     path = Path(path)
     before = parse_bib(path.read_text())["entries"]
@@ -4381,18 +4779,46 @@ def rewrite_tex(tex_paths, keymap, bib_keys=None) -> dict:
 
 # ── State, cache, report ─────────────────────────────────────────────────────
 
-RULES_VERSION = "0.9.0-10"
+RULES_VERSION = "0.10.6-5"
 """Version of the audit rules. Cached verdicts are trusted only under the rules
 that produced them: bump this whenever a change would alter the outcome for an
 entry, and the next run re-audits everything once (keys stay pinned)."""
 
 
+def _stored_ids(ids) -> dict:
+    """An entry's identifiers as the cache stores them (JSON): strings, and a
+    proceedings link's parts as a list; nothing empty, nothing else."""
+    if not isinstance(ids, dict):
+        return {}
+    return {
+        k: list(v) if isinstance(v, tuple) else v
+        for k, v in ids.items()
+        if v and (isinstance(v, str) or isinstance(v, (list, tuple)) and all(isinstance(x, str) for x in v))
+    }
+
+
+def _read_ids(ids) -> dict:
+    """Identifiers from the cache, back in `identifiers`' own form (a
+    proceedings link's parts as a tuple)."""
+    return {k: tuple(v) if isinstance(v, list) else v for k, v in _stored_ids(ids).items()}
+
+
 def usable_cache(cache: dict) -> dict:
     """The cache as loaded, if it was written under the current `RULES_VERSION`;
-    otherwise an empty one, so every entry is audited again under the new rules."""
-    if cache.get("rules") == RULES_VERSION and isinstance(cache.get("entries"), dict):
+    otherwise one holding only each entry's identifiers — facts, not verdicts,
+    and for an audited .bib their only copy — so every entry is audited again
+    under the new rules, by the DOI it was audited with."""
+    entries = cache.get("entries") if isinstance(cache, dict) else None
+    if not isinstance(entries, dict):
+        entries = {}
+    elif cache.get("rules") == RULES_VERSION:
         return cache
-    return {"version": 1, "rules": RULES_VERSION, "entries": {}}
+    kept = {
+        h: {"ids": ids}
+        for h, c in entries.items()
+        if isinstance(c, dict) and (ids := _stored_ids(c.get("ids")))
+    }
+    return {"version": 1, "rules": RULES_VERSION, "entries": kept}
 
 
 _FINAL = frozenset({
@@ -4560,7 +4986,12 @@ def audit(
         if why and not ov.get("accept"):
             deleted.append({"key": e["key"], "reason": why, "raw": e["raw"]})
             continue
-        work.append({"orig": e, "entry": e2, "hash": h, "changes": ch, "override": ov, "res": None})
+        # The entry's identifiers as written (`_prepare` strips the DOI and a non-web
+        # URL), plus those the cache kept for it: an audited .bib no longer carries
+        # them, but a later run and a recheck must use them.
+        kept = _read_ids((cache["entries"].get(h) or {}).get("ids"))
+        ids = {**kept, **identifiers(normalise_entry(e)[0])}
+        work.append({"orig": e, "entry": e2, "ids": ids, "hash": h, "changes": ch, "override": ov, "res": None})
 
     # Cached entries skip the lookups; stale preprints are re-checked for publication.
     pending = []
@@ -4579,24 +5010,35 @@ def audit(
                 "notices": [],
                 "problem": None,
                 "candidates": [],
-                "ids": c.get("ids", {}),
+                "ids": _read_ids(c.get("ids")),
                 "aliases": c.get("aliases", []),
                 "cached": c,
             }
         else:
             pending.append(w)
 
-    dois = [identifiers(w["entry"]).get("doi") for w in pending] + [w["override"].get("doi") for w in pending]
+    dois = [w["ids"].get("doi") for w in pending] + [(w["override"].get("doi") or "").lower() for w in pending]
+    dois = list(dict.fromkeys(d for d in dois if d))
     axs = []
     for w in pending:
-        ids = identifiers(w["entry"])
+        ids = w["ids"]
         if ids.get("arxiv"):
             axs.append(ids["arxiv"] + (ids.get("arxiv_version") or ""))
         if w["override"].get("arxiv"):
             axs.append(w["override"]["arxiv"])
-    pre = {"crossref": crossref_by_dois(net, [d for d in dois if d]), "arxiv": arxiv_by_ids(net, axs)}
+    prefetch_failed: dict[
+        str, frozenset
+    ] = {}  # id → hosts that failed its batched lookup: those entries stay unchecked
+    ras = doi_agencies(net, dois, prefetch_failed)
+    pre = {
+        "ra": ras,
+        "crossref": crossref_by_dois(net, [d for d in dois if ras.get(d) in ("crossref", None)], prefetch_failed),
+        "datacite": datacite_by_dois(net, [d for d in dois if ras.get(d) == "datacite"], prefetch_failed),
+        "arxiv": arxiv_by_ids(net, axs, prefetch_failed),
+    }
     s2_ids = [f"ARXIV:{re.sub(r'v[0-9]+$', '', a)}" for a in axs] + [f"DOI:{d}" for d in dois if d]
-    pre["s2"] = s2_batch(net, s2_ids) if s2_ids and not offline else {}
+    s2_failed_dois: dict[str, frozenset] = {}
+    pre["s2"] = s2_batch(net, s2_ids, prefetch_failed, s2_failed_dois) if s2_ids and not offline else {}
 
     def settle(w: dict) -> dict:
         """Settle one pending entry: an answer from review, else the lookups.
@@ -4606,7 +5048,7 @@ def audit(
         empty = {"grade": None, "record": None, "problem": None, "candidates": []}
         if ov.get("accept"):
             note = f"accepted as is on review: {ov.get('note', '')}"
-            return {"res": {**empty, "status": "resolved", "notices": [note], "ids": identifiers(e)}}
+            return {"res": {**empty, "status": "resolved", "notices": [note], "ids": {**w["ids"], **identifiers(e)}}}
         if ov.get("fields"):
             f = dict(e["fields"])
             for k, v in ov["fields"].items():
@@ -4619,12 +5061,14 @@ def audit(
                 for k, v in ov["fields"].items()
             ]
             fixed = {**e, "fields": f}
-            res = {**empty, "status": "resolved", "notices": [], "ids": identifiers(fixed)}
+            res = {**empty, "status": "resolved", "notices": [], "ids": {**w["ids"], **identifiers(fixed)}}
             return {"entry": fixed, "changes": w["changes"] + changes, "res": res}
         forced = None
         if ov.get("doi"):
-            forced = pre["crossref"].get(ov["doi"].lower())
-            if forced:
+            forced = pre["crossref"].get(ov["doi"].lower()) or pre["datacite"].get(ov["doi"].lower())
+            if forced and forced["source"] == "datacite":
+                e = {**e, "fields": {**e["fields"], "doi": ov["doi"]}}  # DataCite confirms, never rewrites
+            elif forced:
                 fe = _forced(e, forced)
                 e = {**fe, "fields": {**fe["fields"], "doi": ov["doi"]}}
         elif ov.get("arxiv"):
@@ -4633,16 +5077,39 @@ def audit(
                 fe = _forced(e, forced)
                 e = {**fe, "fields": {**fe["fields"], "eprint": ov["arxiv"], "archiveprefix": "arXiv"}}
         net.begin()
-        res = lookup_entry(net, e, venues, pre)
-        if res["status"] == "queued" and net.missed():
+        ids = {**w["ids"], **identifiers(e)}
+        res = lookup_entry(net, e, venues, pre, ids=ids)
+        keys = {ids.get("doi"), (ov.get("doi") or "").lower() or None, ids.get("arxiv"), ov.get("arxiv")}
+        keys.add((ids.get("arxiv") or "") + (ids.get("arxiv_version") or ""))
+        failing = set(net.missed_hosts()).union(*(prefetch_failed[k] for k in keys if k in prefetch_failed))
+        if failing:
+            # A lookup that met a failure settles nothing, whatever it found: the
+            # entry stays out of the cache and is looked up again next run.
             res["status"] = "unchecked"
-            res["notices"].append(
-                f"a source was unavailable during this lookup ({', '.join(sorted(net.down))}) — re-run to retry"
-            )
+            res["failing"] = sorted(failing)
+            prior = cache["entries"].get(w["hash"]) or {}
+            if not offline and (prior.get("status") == "unchecked" or prior.get("unchecked")):
+                # It failed on the previous run too: a source that keeps refusing
+                # (a 400, a bot wall) will not answer a re-run either.
+                res.update(
+                    status="queued",
+                    problem=f"a source failed this lookup on two runs in a row ({', '.join(res['failing'])}); "
+                    "settle it by hand, or re-run once the source answers",
+                )
+            else:
+                res["notices"].append(
+                    f"a source failed or refused a request during this lookup ({', '.join(res['failing'])}) "
+                    "— re-run to retry" + ("" if not offline else " online")
+                )
         if forced:
             res["notices"].insert(0, f"identifier supplied on review: {ov.get('note', '')}")
         if res["status"] == "queued" and offline:
             res["status"] = "unchecked"
+        if res["status"] == "queued" and res.get("confirmed_by"):
+            # No source knows the entry, none was down, and its own DataCite DOI
+            # confirms it as written: verified, its fields left as they are.
+            res.update(status="verified", grade="exact", problem=None, candidates=[])
+        res["doi_ra"] = _doi_ra_for(res, pre)
         return {"res": res}
 
     import concurrent.futures
@@ -4658,13 +5125,51 @@ def audit(
             where = traceback.extract_tb(e.__traceback__)[-1]
             msg = f"{w['orig']['key']}: {type(e).__name__}: {e} (kernel.py:{where.lineno} in {where.name})"
             errors.append(msg)
-            res = {"status": "unchecked", "grade": None, "record": None, "problem": None, "candidates": [], "ids": {}}
-            return {"res": res | {"notices": [f"internal error: {msg}"]}}
+            res = {"status": "unchecked", "grade": None, "record": None, "problem": None, "candidates": []}
+            return {"res": res | {"ids": dict(w["ids"]), "notices": [f"internal error: {msg}"]}}
 
     errors: list[str] = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
         for w, out in zip(pending, pool.map(guarded, pending), strict=True):
             w.update(out)
+
+    # Update marks of cached entries with a Crossref DOI, re-read once they are
+    # UPDATES_RECHECK_DAYS old (or were never read): a retraction after the first
+    # audit is reported like one found then. A failed re-check changes nothing.
+    due = []
+    for w in work:
+        c = w["res"].get("cached") if w["res"] and w["res"]["status"] == "cached" else None
+        d = ((c or {}).get("ids") or {}).get("doi")
+        if not d or is_arxiv_doi(d) or c.get("doi_ra") not in (None, "crossref"):
+            continue  # Crossref holds no update marks for another agency's DOI
+        last = c.get("updates_checked")
+        try:
+            age = (today - datetime.date.fromisoformat(last)).days if last else None
+        except ValueError:
+            age = None
+        if age is None or age > UPDATES_RECHECK_DAYS:
+            due.append((w, d.lower()))
+    update_recheck = {"due": len(due), "checked": 0, "failed": 0, "note": None}
+    if due and offline:
+        update_recheck["note"] = "not re-read (offline run); the due entries are re-checked on the next online run"
+    elif due:
+        ras = doi_agencies(net, [d for _, d in due])
+        for w, d in due:
+            if ras.get(d) not in ("crossref", None, "none"):
+                w["res"]["doi_ra"] = ras[d]  # another agency's DOI, remembered: never due again
+        # "none": not registered (yet) — skipped now, asked again on a later run
+        due = [(w, d) for w, d in due if ras.get(d) in ("crossref", None)]
+        marks, failed = crossref_update_marks(net, [d for _, d in due])
+        for w, d in due:
+            if d not in failed:
+                w["res"]["recheck"] = {"update_notices": marks[d], "updates_checked": today.isoformat()}
+        n_failed = sum(1 for _, d in due if d in failed)
+        update_recheck.update(due=len(due), checked=len(due) - n_failed, failed=n_failed)
+        if n_failed:
+            update_recheck["note"] = (
+                f"could not be re-read for {n_failed} entr{'y' if n_failed == 1 else 'ies'}; "
+                "they keep their last check and are retried next run"
+            )
 
     # Name evidence from OpenAlex (byline and registry names) and Semantic Scholar, by DOI.
     by_doi: dict[str, list[dict]] = {}
@@ -4677,9 +5182,25 @@ def audit(
         )
         if d and w["res"]["status"] not in ("queued", "unchecked"):
             by_doi.setdefault(d, []).append(w)
-    oa = openalex_by_dois(net, list(by_doi)) if by_doi and not offline else {}
+    def retry_or_settle(w: dict, what: str) -> None:
+        """`what` could not be read for a settled entry: it stays out of the cache
+        and the next run reads it again — unless that already failed on the
+        previous run, when the entry is cached without it (a source that keeps
+        failing would otherwise keep the entry out of the cache for good)."""
+        if (cache["entries"].get(w["hash"]) or {}).get("status") == "retry":
+            note = f"{what} on two runs in a row; settled without it"
+        else:
+            w["res"]["retry"] = True
+            note = f"{what}; retried next run"
+        w["res"]["notices"] = [*(w["res"].get("notices") or []), note]
+
+    oa_failed: dict[str, frozenset] = {}
+    oa = openalex_by_dois(net, list(by_doi), oa_failed) if by_doi and not offline else {}
     for d, ws in by_doi.items():
         for w in ws:
+            lost = oa_failed.get(d.lower(), frozenset()) | s2_failed_dois.get(d.lower(), frozenset())
+            if lost:
+                retry_or_settle(w, f"name evidence not read ({', '.join(sorted(lost))} failed)")
             extra = oa.get(d, []) + [r for r in (pre["s2"].get(f"DOI:{d}"),) if r]
             w["res"]["evidence"] = (w["res"].get("evidence") or []) + extra
 
@@ -4696,6 +5217,13 @@ def audit(
         if res["status"] == "cached":
             # No lookup, so no bylines to compare: the verdict of the run that settled it.
             clash = (res.get("cached") or {}).get("name_conflicts", [])
+            # Nor any Crossref record: the update marks are those found then, or those
+            # just re-read when they were due.
+            cached = res.get("cached") or {}
+            fresh = res.get("recheck") or {}
+            res["update_notices"] = fresh.get("update_notices", cached.get("update_notices", []))
+            res["updates_checked"] = fresh.get("updates_checked", cached.get("updates_checked"))
+            res["notices"][:0] = res["update_notices"]
         elif w["entry"]["fields"].get("author"):
             clash = name_conflicts(split_authors(w["entry"]["fields"]["author"]), res.get("evidence") or [])
         res["notices"] += [f"name left as is — {c}" for c in clash]
@@ -4720,11 +5248,7 @@ def audit(
             items.append((detex(w["entry"]["fields"]["journal"]), iss))
         for w, (name, src) in zip(todo, canonical_journals_with_source(net, items, venues), strict=True):
             if src == "unreachable":
-                w["res"]["retry"] = True  # not cached, so the next run completes the name
-                w["res"]["notices"] = [
-                    *(w["res"].get("notices") or []),
-                    "journal name not checked (source unreachable); retried next run",
-                ]
+                retry_or_settle(w, "journal name not checked (source unreachable)")
                 continue
             old = w["entry"]["fields"]["journal"]
             if name and _norm_value(name) != _norm_value(old):
@@ -4825,7 +5349,31 @@ def audit(
     for x in finals:
         rep = work[x["members"][0]]
         res = rep["res"]
-        if res["status"] not in _FINAL or any(work[i]["res"].get("retry") for i in x["members"]):
+        key = content_hash(x["entry"])
+        old = cache["entries"].get(key) or {}
+        kept = _stored_ids({**_read_ids(old.get("ids")), **(res.get("ids") or {})})
+        if res["status"] == "unchecked" and res.get("failing") and not offline:
+            # Remembered so that a second failure in a row reaches the queue. A failure
+            # never destroys a settled record (ids, confirmation, update marks): it is
+            # only flagged; an unsettled entry keeps its identifiers.
+            if old.get("status") in _FINAL:
+                cache["entries"][key] = {**old, "unchecked": res["failing"]}
+            else:
+                cache["entries"][key] = {"status": "unchecked", "failing": res["failing"], "ids": kept}
+            continue
+        if res["status"] in _FINAL and any(work[i]["res"].get("retry") for i in x["members"]):
+            if old.get("status") in _FINAL:
+                # The lookup itself succeeded: an earlier failure no longer counts.
+                cache["entries"][key] = {k: v for k, v in old.items() if k != "unchecked"}
+            else:
+                cache["entries"][key] = {"status": "retry", "ids": kept}  # its DOI survives the stripped .bib
+            continue
+        if res["status"] not in _FINAL:
+            # Nothing settled (queued; unchecked offline or by an internal error): the
+            # record stays as it was, and the entry keeps the identifiers the stripped
+            # .bib no longer carries, so the next run looks it up by them again.
+            if kept or old:
+                cache["entries"][key] = {**old, "ids": kept}
             continue
         rec = res.get("record") or {}
         prior = res.get("cached") or {}
@@ -4841,20 +5389,27 @@ def audit(
         cache["entries"][content_hash(x["entry"])] = {
             "status": "cached" if res["status"] == "cached" else res["status"],
             "grade": res.get("grade"),
-            "ids": {
-                k: v
-                for k, v in {
-                    **res.get("ids", {}),
-                    "doi": rec.get("doi") or res.get("ids", {}).get("doi"),
-                    "arxiv": rec.get("arxiv") or res.get("ids", {}).get("arxiv"),
-                }.items()
-                if v and not isinstance(v, tuple)
-            },
+            "ids": _stored_ids({
+                **res.get("ids", {}),
+                "doi": rec.get("doi") or res.get("ids", {}).get("doi"),
+                "arxiv": rec.get("arxiv") or res.get("ids", {}).get("arxiv"),
+            }),
             "aliases": aliases,
             "preprint": (rec.get("type") == "preprint") or prior.get("preprint", False),
             "checked": today.isoformat() if res["status"] != "cached" else prior.get("checked", today.isoformat()),
             "record": _summarise(rec) or prior.get("record", ""),
+            "confirmed_by": next(
+                (c for i in x["members"] if (c := work[i]["res"].get("confirmed_by"))), prior.get("confirmed_by")
+            ),
             "name_conflicts": sorted({c for i in x["members"] for c in work[i]["res"].get("byline_conflicts") or []}),
+            "update_notices": list(
+                dict.fromkeys(n for i in x["members"] for n in work[i]["res"].get("update_notices") or [])
+            ),
+            "doi_ra": next((a for i in x["members"] if (a := work[i]["res"].get("doi_ra"))), prior.get("doi_ra")),
+            "updates_checked": min(
+                (u for i in x["members"] if (u := work[i]["res"].get("updates_checked"))),
+                default=None,
+            ),
         }
     (sd / "cache.json").write_text(json.dumps(cache, indent=1, ensure_ascii=False))
 
@@ -4955,6 +5510,7 @@ def audit(
         "credentials": [f"{h}: authenticated" for h in sorted(net.auth)],
         "credential_notes": net.notes,
         "errors": errors,
+        "update_recheck": update_recheck,
     }
     with (sd / "changes.md").open("a") as fh:
         fh.write(_report(summary, work, finals, deleted, stamp))
@@ -5013,7 +5569,15 @@ def _report(s: dict, work: list[dict], finals: list[dict], deleted: list[dict], 
             + [f"- `{n['key']}`: " + "; ".join(n["notices"]) for n in idc]
             + [""]
         )
-    ext = [n for n in s["notices"] if n not in idc]
+    pulled_marks = (*(f"{w}:" for w in _DO_NOT_CITE.values()), "expression of concern")
+    pulled = [n for n in s["notices"] if any(x.startswith(pulled_marks) for x in n["notices"])]
+    if pulled:
+        lines += (
+            ["### Retracted, withdrawn or under an expression of concern", ""]
+            + [f"- `{n['key']}`: " + "; ".join(n["notices"]) for n in pulled]
+            + [""]
+        )
+    ext = [n for n in s["notices"] if n not in idc and n not in pulled]
     if ext:
         lines += ["### Notices (not applied)", ""] + [f"- `{n['key']}`: " + "; ".join(n["notices"]) for n in ext] + [""]
     if s["soft"]:
@@ -5076,6 +5640,8 @@ def _report(s: dict, work: list[dict], finals: list[dict], deleted: list[dict], 
         lines += ["", "### Internal errors (these entries are `unchecked`; please report)", ""] + [
             f"- {x}" for x in s["errors"]
         ]
+    if s["update_recheck"]["note"]:
+        lines += ["", f"- update marks: {s['update_recheck']['note']}"]
     if s["hosts_down"]:
         lines += [
             "",

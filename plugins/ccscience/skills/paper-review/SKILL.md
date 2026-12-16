@@ -69,7 +69,7 @@ For the review, the reviewer's draft is preceded by the block table — blocks, 
 
 ## 5. Persist
 
-On request only: a context dump in the fixed block of `references/deliverables.md` (rubric, scores, per-paper facts kept, format rules), so a later or compacted session resumes without re-deriving; or the notes exported to an A4 PDF for offline reading with `scripts/export_notes.py` (Markdown through `pandoc` or the `markdown` package; PDF through `wkhtmltopdf` or `weasyprint` — `uv run --with weasyprint` avoids installing it).
+On request only: a context dump in the fixed block of `references/deliverables.md` (rubric, scores, per-paper facts kept, format rules), so a later or compacted session resumes without re-deriving; or the notes exported to an A4 PDF for offline reading with `scripts/export_notes.py` (Markdown through `pandoc` or the `markdown` package; PDF through `wkhtmltopdf` or `weasyprint`; run it with the Python that is there — `direnv exec . python3` in a project with an `.envrc`, else `python3`. When neither of a pair is available, ask the user: a missing command-line tool can be offered as a persistent user tool (`pixi global install pandoc`), a missing Python package is theirs to provide — never install it unasked).
 
 ## Rules the corrections taught
 
