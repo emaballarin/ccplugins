@@ -1497,14 +1497,11 @@ class Gate(unittest.TestCase):
         self.assertEqual(self.tool(env_extra=env)[:2], (0, None))  # only once per session
         self.assertEqual(self.precompact(env_extra=env), 0)  # fails open
 
-    def test_version_canary_once_per_new_version(self):
-        self.add({"type": "user", "version": "2.1.400", "timestamp": iso(time.time()), "message": {"content": "hi"}})
-        self.ctx(100_000)
-        out = self.tool()[1]
-        self.assertIn("2.1.400", out["systemMessage"])
-        self.assertIsNone(self.tool()[1])  # told once
-        self.add({"type": "user", "version": "2.1.334", "timestamp": iso(time.time()), "message": {"content": "hi"}})
-        self.assertIsNone(self.tool()[1])  # the validated version: nothing to say
+    def test_no_note_about_the_claude_code_version(self):
+        for version in ("2.1.400", "2.1.334", "9.0.0"):
+            self.add({"type": "user", "version": version, "timestamp": iso(time.time()), "message": {"content": "hi"}})
+            self.ctx(100_000)
+            self.assertIsNone(self.tool()[1])  # any version: nothing to say, in the context or to the user
 
     def pre(self, name="Read", **inp):
         return self.run_hook("PreToolUse", tool_name=name, tool_input=inp or {"file_path": "/x"})[1]

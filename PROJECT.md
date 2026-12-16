@@ -95,9 +95,10 @@ docs/roadmap.md                   # deferred and parked ideas
   toast; one it cannot (fields that keep their shape but change meaning)
   shows as heads-ups that stop arriving while `yskWrites` keeps climbing.
 - `cg`'s compact-gate (`plugins/compactgate/scripts/compact-gate.py`) reads Claude Code's
-  undocumented transcript format and compaction thresholds, as of `VALIDATED_VERSION` in the
-  script (2.1.334), and where Claude Code cuts a summary: the last reply before a compaction, or
-  before its precompute started, is kept (local transcripts, 2.1.307–2.1.345: 28 of 28 full
+  undocumented transcript format and compaction thresholds, as of 2.1.334 and re-checked on
+  2.1.345 (it does not announce the version it runs on: these plugins run always-on in
+  development, where a regression shows at once), and where Claude Code cuts a summary: the
+  last reply before a compaction, or before its precompute started, is kept (local transcripts, 2.1.307–2.1.345: 28 of 28 full
   compactions and 23 of 23 precomputed ones). After an automatic compaction the
   gate allowed (`last_trigger` `auto`), the log's next `gap` line must show `gap_entries` 0;
   anything else means a summary covered undumped work, through a moved cut or one written
@@ -106,8 +107,9 @@ docs/roadmap.md                   # deferred and parked ideas
   a delay, and at a turn end in an interactive session the final reply is not in it. Headless runs
   do have it, and so do fixtures written before the hook call, so both hide that kind of bug (0.2.0
   and 0.3.0 shipped it). `test_compact_gate.py` checks the hook against assumptions, not against
-  Claude Code: before a release that touches dump tracking, and after a Claude Code update (then
-  re-derive the thresholds too, before bumping `VALIDATED_VERSION`), run one **interactive**
+  Claude Code: before a release that touches dump tracking, and when the log shows a Claude Code
+  update changed compaction (a `gap` line with `gap_entries` above 0 after an automatic
+  compaction, or `no-record` / `no-dump`; then re-derive the thresholds too), run one **interactive**
   end-to-end session, for example in `tmux`, with a small window and a task that reads a dozen
   files of ~10K tokens one at a time:
 

@@ -64,7 +64,7 @@ Environment knobs, all optional:
     - The `python3` is whichever one the environment that launched Claude Code provides. An activated venv, pyenv or conda interpreter older than 3.10 turns every hook event into a hook error.
 - **Not Windows.** Without Git Bash, Claude Code runs hook commands in PowerShell, which cannot run this one, so every hook event would end in a non-blocking hook error. With Git Bash, the gate itself fails, because it needs `fcntl`. Every entry sets `onFailure: "continue"`, so neither case can block a tool call.
 - **State and log** live in `~/.claude/compact-gate/`. Soon after each compaction, a line with `"action": "gap"` records how many messages the summary covered past the dump's end (`gap_entries`, 0 when the dump came right before it), read from the compaction's own record in the transcript.
-- **Claude Code internals.** It relies on Claude Code's compaction thresholds and transcript format, which are undocumented. They were validated on Claude Code 2.1.334. On any other version it says so, once per version.
+- **Claude Code internals.** It relies on Claude Code's compaction thresholds and transcript format, which are undocumented. They are as of Claude Code 2.1.334, re-checked on 2.1.345. It says nothing about the version it runs on: if a Claude Code update moves them, the `gap` line in the log is where it shows.
 - **Fails open.** An error of its own never blocks anything.
 
 ## Uninstall

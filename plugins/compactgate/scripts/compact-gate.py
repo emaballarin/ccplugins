@@ -79,7 +79,8 @@ Errors fail open: an exception inside the handlers lets compaction proceed. The 
 tool call, prompt or turn end is reported once through systemMessage; one confined to the other
 events shows only in the log. State and log live in
 $COMPACT_GATE_HOME (default ~/.claude/compact-gate). Model facts are as of Claude Code
-2.1.334. The summary's cut (the last reply is kept) was checked on local transcripts: all 28 full
+2.1.334, re-checked on 2.1.345; the hook does not announce the version it runs on.
+The summary's cut (the last reply is kept) was checked on local transcripts: all 28 full
 compactions (22 manual, 6 automatic; Claude Code 2.1.307-2.1.341), and all precomputed ones with a
 logged start, with and without a wait (2.1.337-2.1.345). A precompute starts at about 85% of the window
 less 20K (seen with windows of 300K, 500K and 783K). Telling a full compaction's per-request retry from
@@ -171,7 +172,6 @@ DUMP_SKILLS = {"mf:dump"}
 SPINUP_SKILL = "mf:spinup"
 SPINUP_DENIALS = 2  # tool calls refused after a covered compaction until mf:spinup runs
 STANDALONE = ".claude/hooks/compact-gate.py"  # a pre-plugin install registered in settings.json
-VALIDATED_VERSION = "2.1.334"  # Claude Code version the thresholds and transcript format were checked on
 MARKER = "compact-gate: dump complete"
 MARKER_RE = re.compile(r"^\s*`?compact-gate: dump complete`?\s*$", re.MULTILINE)
 SIGNAL = f'echo "{MARKER}"'  # the Bash command that reports a dump's end: the hook gets it directly
@@ -476,38 +476,6 @@ def context_tokens(path: str) -> tuple[int | None, str, str]:
         keys = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
         return sum(int(u.get(k) or 0) for k in keys) + extra, msg.get("model") or "", e.get("requestedModel") or ""
     return None, "", ""
-
-
-def claude_code_version(path: str) -> str | None:
-    """Claude Code version recorded on the newest transcript entry that carries one."""
-    if not Path(path).is_file():
-        return None
-    for i, e in enumerate(tail_entries(path, TAIL_START)):
-        if isinstance(e.get("version"), str):
-            return e["version"]
-        if i > 200:
-            break
-    return None
-
-
-def version_notice(path: str) -> str | None:
-    """A one-time note when Claude Code is not the version the hook was validated on."""
-    v = claude_code_version(path)
-    if not v or v == VALIDATED_VERSION:
-        return None
-    flag = BASE / f"version-noticed-{re.sub(r'[^0-9A-Za-z.]', '_', v)}"
-    try:
-        if flag.exists():
-            return None
-        BASE.mkdir(parents=True, exist_ok=True)
-        flag.touch()
-    except OSError:
-        return None
-    return (
-        f"compact-gate (cg plugin) was validated on Claude Code {VALIDATED_VERSION}; this is {v}. Its "
-        "thresholds and transcript reading may be off until a cg update says otherwise (to turn it off: "
-        "/plugin disable cg@ccplugins)."
-    )
 
 
 def last_request_tokens(path: str) -> int:
@@ -1072,9 +1040,6 @@ def on_activity(inp: dict, event: str) -> tuple[int, dict | None, str]:
     if out is None and resume:
         out = {"decision": "block", "reason": resume}
         log(event, sid, ctx=ctx, action="stop-resume")
-    if event != "Stop" and (note := version_notice(inp.get("transcript_path") or "")):
-        out = out or {}
-        out["systemMessage"] = f"{out['systemMessage']}\n{note}" if out.get("systemMessage") else note
     save_state(sid, st)
     return 0, out, ""
 

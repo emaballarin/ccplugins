@@ -3,6 +3,18 @@
 All notable changes to the `cg` (compactgate) plugin are documented here.
 This project adheres to [Semantic Versioning](https://semver.org/).
 
+## 0.4.2 — 2026-12-16
+
+- **No note about the Claude Code version.** At the first tool call on each new
+  Claude Code release, the gate showed a note that it had been validated on an
+  older version: in practice after every update, with nothing to act on. It is
+  gone. If an update changes how compaction works, the `gap` line in the log is
+  where it shows.
+
+Existing installs need no action; restart running sessions to load it. The old
+`version-noticed-*` files in `~/.claude/compact-gate/` are no longer read and can
+be deleted.
+
 ## 0.4.1 — 2026-12-11
 
 - **No reminder while a precompute waits.** The message "Auto-compaction is on
