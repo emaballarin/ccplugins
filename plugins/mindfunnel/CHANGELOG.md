@@ -3,6 +3,17 @@
 All notable changes to the `mf` (mindfunnel) plugin are documented here.
 This project adheres to [Semantic Versioning](https://semver.org/).
 
+## 0.10.2 — 2026-12-17
+
+The `AGENTS.md` template is byte-identical to the live baseline again. One
+bullet joins **Planning & execution**: order a sweep for coverage first,
+confidence later, so that a sweep stopped early answers the whole question
+coarsely rather than part of it precisely.
+
+`SOUL.md` and `USER.md` are untouched, and no skill logic changed. Installs
+seeded before this release keep their own `~/.mindfunnel/AGENTS.md`; copy the
+bullet in by hand if wanted.
+
 ## 0.10.1 — 2026-12-11
 
 `/mf:dump`'s last step no longer speaks of a closing _line_: when whatever asked

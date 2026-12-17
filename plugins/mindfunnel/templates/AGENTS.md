@@ -221,6 +221,14 @@ _state_ belongs in the agent's memory (§Memory system), never in these.
   "every" tested row by row, since the aggregating script can itself be
   wrong. Scale with blast radius. An autonomous loop the maintainer explicitly started (e.g. `/ar`)
   is exempt: its own measurement gates each iteration commit.
+- **Order a sweep for coverage first, confidence later.** At any moment
+  the runs already finished should span the space under study as widely
+  as they can, and repetition should sharpen them as time goes on: vary
+  what matters before repeating what only resamples, and along any axis
+  reach its ends before its interior. A sweep stopped early then answers
+  the whole question coarsely rather than part of it precisely. The
+  order must not change any result; depart from it only for a stated
+  reason.
 - **Use a to-do list for anything multi-step.** Any request that
   decomposes into a list of tasks — or that is complex enough to have
   intermediate states — gets tracked in the agent's native to-do /
