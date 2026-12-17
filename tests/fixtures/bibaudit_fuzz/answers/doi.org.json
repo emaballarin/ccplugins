@@ -1,0 +1,16 @@
+{"_recorded": "live answers to the bib-audit kernel's requests, recorded by tests/test_bib_audit_fuzz.py --record (healthy, paced, no credentials); large bodies trimmed to the fields and items the corpus can use",
+ "answers": {
+"GET https://doi.org/doiRA/10.1007/b97615": {"status":200,"json":[{"DOI":"10.1007/b97615","RA":"Crossref"}]},
+"GET https://doi.org/doiRA/10.1016/s0140-6736%2897%2911096-0": {"status":200,"json":[{"DOI":"10.1016/s0140-6736(97)11096-0","RA":"Crossref"}]},
+"GET https://doi.org/doiRA/10.1038/nature14539": {"status":200,"json":[{"DOI":"10.1038/nature14539","RA":"Crossref"}]},
+"GET https://doi.org/doiRA/10.1038/nature16961": {"status":200,"json":[{"DOI":"10.1038/nature16961","RA":"Crossref"}]},
+"GET https://doi.org/doiRA/10.1109/ijcnn.2010.5596837": {"status":200,"json":[{"DOI":"10.1109/ijcnn.2010.5596837","RA":"Crossref"}]},
+"GET https://doi.org/doiRA/10.1126/science.1094515": {"status":200,"json":[{"DOI":"10.1126/science.1094515","RA":"Crossref"}]},
+"GET https://doi.org/doiRA/10.1145/3446776": {"status":200,"json":[{"DOI":"10.1145/3446776","RA":"Crossref"}]},
+"GET https://doi.org/doiRA/10.1162/neco.1997.9.8.1735": {"status":200,"json":[{"DOI":"10.1162/neco.1997.9.8.1735","RA":"Crossref"}]},
+"GET https://doi.org/doiRA/10.1162/neco.1997.9.8.1735%5D": {"status":200,"json":[{"DOI":"10.1162/neco.1997.9.8.1735]","status":"DOI does not exist"}]},
+"GET https://doi.org/doiRA/10.1371/journal.pone.0196391": {"status":200,"json":[{"DOI":"10.1371/journal.pone.0196391","RA":"Crossref"}]},
+"GET https://doi.org/doiRA/10.5194/essd-12-3269-2020": {"status":200,"json":[{"DOI":"10.5194/essd-12-3269-2020","RA":"Crossref"}]},
+"GET https://doi.org/doiRA/10.5194/essd-15-5301-2023": {"status":200,"json":[{"DOI":"10.5194/essd-15-5301-2023","RA":"Crossref"}]},
+"GET https://doi.org/doiRA/10.5281/zenodo.1188976": {"status":200,"json":[{"DOI":"10.5281/zenodo.1188976","RA":"DataCite"}]}
+}}

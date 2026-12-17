@@ -276,45 +276,60 @@ def strip_with_median(ax, groups, values, colors=None, jitter=0.12, seed=0):
     return ax
 
 
-_LOWER_WORDS = frozenset({"lower", "less", "smaller", "fewer"})
-_HIGHER_WORDS = frozenset({"higher", "more", "greater", "larger", "bigger"})
-
+_HIGHER_WORDS = frozenset({"higher", "more", "greater", "larger"})
+_LOWER_WORDS = frozenset({"lower", "less", "fewer", "smaller"})
+_HYPHENS = "\\-\u2010\u2011\u2212"  # ASCII hyphen, Unicode hyphen, non-breaking hyphen, minus
+_DIRECTION_WORD = rf"(?<![\w{_HYPHENS}])(?:{'|'.join(sorted(_HIGHER_WORDS | _LOWER_WORDS))})(?!\w)"
+"""A direction word, never starting inside a word or right after a hyphen."""
+_GOODNESS_FORMS = (
+    rf"(?<![\w{_HYPHENS}])(?:the\s+(?P<d1>{_DIRECTION_WORD})(?:\s*,\s*|\s+)the\s+"
+    rf"|(?P<d2>{_DIRECTION_WORD})(?:[\s{_HYPHENS}]+(?:is|are)[\s{_HYPHENS}]+|\s*=\s*))(?P<v>better|worse)(?!\w)"
+)
+"""The two forms `goodness_arrow` reads: "<direction> is/are/= <verdict>" and
+"the <direction>(,) the <verdict>"."""
+_VERDICT_SIGNS = (
+    r"(?<!\w)(?:better|worse|best|worst|preferred|preferable|good|bad)(?!\w)"
+    r"|[↑↓⬆⬇▲▼]|\\(?:uparrow|downarrow)(?![a-z])"
+)
+r"""Signs that a label says which way is better: words, arrow glyphs, and the
+LaTeX arrows (`\uparrow`, `\Downarrow`, … — read lower-cased)."""
+_HEDGES = r"(?<!\w)(?:not|never|neither|nor|unless|whether|depends?)(?!\w)|n['’]t(?!\w)"
 
 
 def goodness_arrow(ax, text="higher = better", loc="upper left", axis="y", fontsize=None, better=None):
-    """§3.6: small upright direction-of-goodness cue in the margin.
+    r"""§3.6: small upright direction-of-goodness cue in the margin.
 
-    The arrow points the way better lies: ``better`` is 'higher' or 'lower'.
-    None reads it from the text, one clause at a time (clauses end at , ; and
-    at a full stop — not a decimal point, not "vs.", not the comma of "the
-    lower, the better"): each verdict ("better"/"worse") pairs with the
-    nearest direction word ("lower"/"less"/"smaller"/"fewer" or
-    "higher"/"more"/"greater"/"larger"/"bigger") BEFORE it in its clause, and
-    with the nearest one after it only when none precedes — "the lower the
-    better", "lower loss is better", "lower → better", "higher error = worse",
-    "error at higher resolution (lower is better)", "fewer errors is better
-    than more", "better when lower". A text with no verdict, or no direction
-    word, points up as the default does ("faster = better", "worse"). One whose
-    direction and verdict pair in no clause, or whose pairs disagree, raises
-    ValueError — pass ``better``. Up/down on the y axis, right/left on the x
-    axis."""
+    The arrow points the way better lies: ``better`` is 'higher' or 'lower',
+    and the text is then drawn as given, unread. None reads the text,
+    lower-cased and with underscores read as spaces, for two forms anywhere in
+    it: "<direction> is/are/= <verdict>", spaced or hyphenated ("lower is
+    better", "error (lower = better)", "loss: higher-is-worse",
+    "val_loss_lower_is_better") and "the <direction>(,) the <verdict>" ("the
+    lower, the better") — direction words higher/more/greater/larger and
+    lower/less/fewer/smaller, verdicts better/worse. Forms that agree decide,
+    whatever else the label says ("Lower bound (higher is better)" → up),
+    unless the label holds a negation or condition (not, never, neither, nor,
+    unless, whether, depend(s), n't): that raises ValueError — pass
+    ``better`` — as do forms that disagree. With no form, a direction word
+    ("Lower bound") or a verdict sign (better, worse, best, worst, preferred,
+    preferable, good, bad, ↑ ↓ ⬆ ⬇ ▲ ▼, `\uparrow` `\downarrow` `\Uparrow`
+    `\Downarrow`) raises too. Otherwise it points up. Up/down on the y axis,
+    right/left on the x axis."""
     import matplotlib.pyplot as plt
 
     if better is None:
         import re
 
-        named, seen_dir, seen_verdict = set(), False, False
-        t = re.sub(r"\bthe (\w+)\s*,\s*the\b", r"the \1 the", text.lower())  # "the lower, the better"
-        for clause in re.split(r"[,;]|(?<!\bvs)\.(?!\d)", t):
-            words = re.findall(r"[a-z]+", clause)
-            dirs = [i for i, w in enumerate(words) if w in _LOWER_WORDS | _HIGHER_WORDS]
-            verdicts = [i for i, w in enumerate(words) if w in ("better", "worse")]
-            seen_dir, seen_verdict = seen_dir or bool(dirs), seen_verdict or bool(verdicts)
-            for v in verdicts if dirs else ():
-                before = [i for i in dirs if i < v]
-                d = before[-1] if before else dirs[0]  # nearest before it, else nearest after it
-                named.add("higher" if (words[d] in _HIGHER_WORDS) == (words[v] == "better") else "lower")
-        if len(named) > 1 or (not named and seen_dir and seen_verdict):
+        t = text.lower().replace("_", " ")
+        named = {
+            "higher" if ((m["d1"] or m["d2"]) in _HIGHER_WORDS) == (m["v"] == "better") else "lower"
+            for m in re.finditer(_GOODNESS_FORMS, t)
+        }
+        if named:
+            unclear = len(named) > 1 or re.search(_HEDGES, t)
+        else:
+            unclear = re.search(_DIRECTION_WORD, t) or re.search(_VERDICT_SIGNS, t)
+        if unclear:
             raise ValueError(f"goodness_arrow: cannot tell which way {text!r} points; pass better='higher'|'lower'")
         better = named.pop() if named else "higher"
     if better not in ("higher", "lower"):

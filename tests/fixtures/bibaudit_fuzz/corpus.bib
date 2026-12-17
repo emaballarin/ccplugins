@@ -1,0 +1,149 @@
+% The bib-audit scenario fuzzer's corpus (tests/test_bib_audit_fuzz.py; spec S7: tests/bib_audit_spec.md).
+% Every entry describes a real, public work except quillfeather2021, which no
+% source knows. lecun2015doi carries Hwang's DOI; hochreiter1997 a malformed DOI;
+% zhang2016 cites the arXiv preprint with the later journal version's DOI;
+% hendrycks2016 cites an arXiv paper under the title its first version had
+% (renamed in later versions, same authors).
+
+@article{hwang2004,
+  author = {Hwang, Woo Suk and Ryu, Young June and Park, Jong Hyuk and Park, Eul Soon and others},
+  title = {Evidence of a Pluripotent Human Embryonic Stem Cell Line Derived from a Cloned Blastocyst},
+  journal = {Science},
+  volume = {303},
+  number = {5664},
+  pages = {1669--1674},
+  year = {2004},
+  doi = {10.1126/science.1094515}
+}
+
+@article{wakefield1998,
+  author = {Wakefield, A. J. and Murch, S. H. and Anthony, A. and others},
+  title = {Ileal-lymphoid-nodular hyperplasia, non-specific colitis, and pervasive developmental disorder in children},
+  journal = {The Lancet},
+  volume = {351},
+  number = {9103},
+  pages = {637--641},
+  year = {1998},
+  doi = {10.1016/S0140-6736(97)11096-0}
+}
+
+@article{lecun2015,
+  author = {LeCun, Yann and Bengio, Yoshua and Hinton, Geoffrey},
+  title = {Deep learning},
+  journal = {Nature},
+  volume = {521},
+  number = {7553},
+  pages = {436--444},
+  year = {2015},
+  doi = {10.1038/nature14539}
+}
+
+@article{lecun2015doi,
+  author = {LeCun, Y. and Bengio, Y. and Hinton, G.},
+  title = {Deep Learning},
+  journal = {Nature},
+  year = {2015},
+  doi = {10.1126/science.1094515}
+}
+
+@misc{vaswani2017,
+  author = {Vaswani, Ashish and Shazeer, Noam and Parmar, Niki and Uszkoreit, Jakob and Jones, Llion and Gomez, Aidan N. and Kaiser, Lukasz and Polosukhin, Illia},
+  title = {Attention Is All You Need},
+  year = {2017},
+  eprint = {1706.03762},
+  archivePrefix = {arXiv},
+  primaryClass = {cs.CL}
+}
+
+@article{carbon,
+  author = {Friedlingstein, Pierre and O'Sullivan, Michael and Jones, Matthew W. and Andrew, Robbie M. and others},
+  title = {Global Carbon Budget 2020},
+  journal = {Earth System Science Data},
+  volume = {12},
+  number = {4},
+  pages = {3269--3340},
+  year = {2020}
+}
+
+@misc{ravdess2018,
+  author = {Livingstone, Steven R. and Russo, Frank A.},
+  title = {The Ryerson Audio-Visual Database of Emotional Speech and Song ({RAVDESS})},
+  publisher = {Zenodo},
+  year = {2018},
+  doi = {10.5281/zenodo.1188976}
+}
+
+@inproceedings{nair2010,
+  author = {Nair, Vinod and Hinton, Geoffrey E.},
+  title = {Rectified Linear Units Improve Restricted {Boltzmann} Machines},
+  booktitle = {Proceedings of the 27th International Conference on Machine Learning},
+  pages = {807--814},
+  year = {2010}
+}
+
+@book{bilodeau1999,
+  author = {Bilodeau, Martin and Brenner, David},
+  title = {Theory of Multivariate Statistics},
+  publisher = {Springer},
+  address = {New York},
+  series = {Springer Texts in Statistics},
+  year = {1999},
+  doi = {10.1007/b97615}
+}
+
+@article{silver2016,
+  author = {Silver, David and Huang, Aja and Maddison, Chris J. and Guez, Arthur and others},
+  title = {Mastering the game of Go with deep neural networks and tree search},
+  journal = {Nature},
+  volume = {529},
+  number = {7587},
+  pages = {484--489},
+  year = {2016},
+  doi = {10.1038/nature16961}
+}
+
+@article{silver2016go,
+  author = {Silver, D. and Huang, A. and Maddison, C. J. and others},
+  title = {Mastering the Game of {Go} with Deep Neural Networks and Tree Search},
+  journal = {Nature},
+  volume = {529},
+  pages = {484--489},
+  year = {2016}
+}
+
+@article{hochreiter1997,
+  author = {Hochreiter, Sepp and Schmidhuber, J{\"u}rgen},
+  title = {Long Short-Term Memory},
+  journal = {Neural Computation},
+  volume = {9},
+  number = {8},
+  pages = {1735--1780},
+  year = {1997},
+  doi = {10.1162/neco.1997.9.8.1735]}
+}
+
+@article{quillfeather2021,
+  author = {Quillfeather, Ondine and Marrowby, Tessaly},
+  title = {Holographic Sheaf Transport for Self-Calibrating Protein Language Models},
+  journal = {Journal of Computational Morphodynamics},
+  volume = {7},
+  pages = {113--129},
+  year = {2021}
+}
+
+@article{zhang2016,
+  author = {Zhang, Chiyuan and Bengio, Samy and Hardt, Moritz and Recht, Benjamin and Vinyals, Oriol},
+  title = {Understanding deep learning requires rethinking generalization},
+  journal = {arXiv preprint arXiv:1611.03530},
+  year = {2016},
+  doi = {10.1145/3446776}
+}
+
+@misc{hendrycks2016,
+  author = {Hendrycks, Dan and Gimpel, Kevin},
+  title = {Bridging Nonlinearities and Stochastic Regularizers with Gaussian Error Linear Units},
+  year = {2016},
+  eprint = {1606.08415},
+  archivePrefix = {arXiv},
+  primaryClass = {cs.LG}
+}

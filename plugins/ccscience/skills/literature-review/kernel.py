@@ -15,6 +15,7 @@ OPENALEX_API_KEY, and the optional Semantic Scholar key from S2_API_KEY.
 """
 
 import contextlib
+import http.client
 import json
 import re
 import time
@@ -26,7 +27,7 @@ import urllib.request
 DOI_PATTERN = r"10\.\d{4,9}/[^\s\"'`\]\}—–&|]+"
 _UA = "ccsci-literature-review/1.0"
 
-_NET_ERRORS = (urllib.error.URLError, OSError, ValueError)
+_NET_ERRORS = (urllib.error.URLError, OSError, ValueError, http.client.HTTPException)
 """Everything a fetch-and-decode can raise, as a named tuple rather than an
 inline ``except (A, B):``. A py314-targeted formatter rewrites the inline form
 to PEP 758's unparenthesized ``except A, B:``, which is a SyntaxError on every
@@ -36,6 +37,76 @@ the agent's environment happens to provide. A name has no parens to strip."""
 _RESOLVER_ERRORS = (RuntimeError, *_NET_ERRORS)
 """`_NET_ERRORS` plus the RuntimeError a resolver backend raises on a bad
 response body. Same no-inline-tuple rule as above."""
+
+_RETRY_ATTEMPTS = 4
+_RETRY_BASE = 1.0
+_RETRY_CAP = 120.0
+"""The one retry policy of every network call here (`_open`): up to
+`_RETRY_ATTEMPTS` attempts, waiting `_RETRY_BASE` seconds doubled each time,
+or the server's Retry-After up to `_RETRY_CAP` seconds — a longer one is not
+waited for: the request fails."""
+
+
+class LookupFailed(RuntimeError):
+    """A request that ended in a technical failure — a connection error, a
+    timeout, a 429 or 5xx after the retries, a refusal — rather than an answer.
+    Its message names the host and the reason ("api.crossref.org: HTTP 503")."""
+
+
+def _transient(code: int) -> bool:
+    """HTTP statuses worth retrying: 429 and every 5xx."""
+    return code == 429 or 500 <= code < 600
+
+
+class _Response:
+    """A response read whole: `status` and the body (`read`), usable in `with`."""
+
+    def __init__(self, status: int, body: bytes):
+        self.status, self._body = status, body
+
+    def read(self) -> bytes:
+        return self._body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc) -> None:
+        return None
+
+
+def _open(req: urllib.request.Request, timeout: float, opener=None) -> _Response:
+    """Send `req` and read its body under the retry policy: a connection error
+    (a body cut short included), a timeout, HTTP 429 or a 5xx is retried with
+    exponential backoff, honouring Retry-After up to `_RETRY_CAP` (a longer
+    one is not waited for: the error is raised at once); any other 4xx is not
+    retried (a 404 or 410 is the source's answer). Raises the last error once
+    the attempts run out."""
+    for attempt in range(_RETRY_ATTEMPTS):
+        try:
+            with opener.open(req, timeout=timeout) if opener else urllib.request.urlopen(req, timeout=timeout) as r:
+                return _Response(getattr(r, "status", 200), r.read())
+        except urllib.error.HTTPError as e:
+            ra = (e.headers or {}).get("Retry-After") if e.headers is not None else None
+            told = float(ra) if ra and ra.strip().isdigit() else None
+            if not _transient(e.code) or attempt == _RETRY_ATTEMPTS - 1 or (told or 0) > _RETRY_CAP:
+                raise
+            wait = told if told is not None else _RETRY_BASE * 2**attempt
+        except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException):
+            if attempt == _RETRY_ATTEMPTS - 1:
+                raise
+            wait = _RETRY_BASE * 2**attempt
+        time.sleep(wait)
+    raise AssertionError("unreachable")
+
+
+def _reason(e: BaseException) -> str:
+    """A failure's short reason: "HTTP 503", "timeout", or the error's own words."""
+    if isinstance(e, urllib.error.HTTPError):
+        return f"HTTP {e.code}"
+    why = getattr(e, "reason", e)
+    if isinstance(why, TimeoutError) or "timed out" in str(why):
+        return "timeout"
+    return f"{type(e).__name__}: {why}"
 
 
 def litrev_contact() -> str | None:
@@ -74,7 +145,7 @@ def litrev_openalex_key_ok(key: str, timeout: float = 10) -> bool | None:
     url = "https://api.openalex.org/rate-limit?api_key=" + urllib.parse.quote(key, safe="")
     req = urllib.request.Request(url, headers={"User-Agent": _UA})
     try:
-        with urllib.request.urlopen(req, timeout=timeout):
+        with _open(req, timeout):
             return True
     except urllib.error.HTTPError as e:
         if e.code == 429:
@@ -84,10 +155,10 @@ def litrev_openalex_key_ok(key: str, timeout: float = 10) -> bool | None:
         return None
 
 
-def _lookup_failed(url: str, what: str) -> RuntimeError:
-    """The error a `strict` helper raises for a failed request (never for a 404,
-    which is the source's answer), naming the host."""
-    return RuntimeError(f"{urllib.parse.urlsplit(url).netloc}: {what}")
+def _lookup_failed(url: str, what: str) -> LookupFailed:
+    """The error a `strict` helper raises for a failed request (never for a 404
+    or 410, which are the source's answer), naming the host."""
+    return LookupFailed(f"{urllib.parse.urlsplit(url).netloc}: {what}")
 
 
 def litrev_openalex_get(url: str, timeout: float = 15, strict: bool = False) -> dict | None:
@@ -96,92 +167,81 @@ def litrev_openalex_get(url: str, timeout: float = 15, strict: bool = False) -> 
     goes out unauthenticated (OpenAlex's core corpus stays reachable keyless,
     subject to shared rate limits). With a key present, raises RuntimeError with
     an actionable message on 401/409 (key rejected/required) and on a 429 that
-    survives one 2 s retry (usage limit — most commonly the daily budget, which
+    survives the retries (usage limit — most commonly the daily budget, which
     resets at 00:00 UTC). A 403 is dual-cause on request paths — key rejected OR
     invalid query parameters — so it is disambiguated with one tiny /rate-limit
     probe: a confirmed-dead key raises; a live or unverifiable key returns None
     (soft-degrade, so callers' fallbacks still run). Without a key, transient
     and limit errors soft-degrade to None. Returns None on all other errors —
-    or, with `strict`, None only for a 404 and RuntimeError for any other
-    failure (a 403 under a live key included), so a caller can report it."""
+    or, with `strict`, None only for a 404 or 410 and `LookupFailed` for any
+    other failure (a 403 under a live key included), so a caller can report
+    it. Transient failures are retried first (`_open`)."""
     key = litrev_openalex_key()
     full = url
     if key:
         sep = "&" if "?" in url else "?"
         full = url + sep + "api_key=" + urllib.parse.quote(key, safe="")
-    for attempt in (0, 1):
-        req = urllib.request.Request(full, headers={"User-Agent": _UA})
-        try:
-            with urllib.request.urlopen(req, timeout=timeout) as r:
-                return json.loads(r.read().decode("utf-8"))
-        except urllib.error.HTTPError as e:
-            if key and e.code in (401, 409):
+    req = urllib.request.Request(full, headers={"User-Agent": _UA})
+    try:
+        with _open(req, timeout) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        if key and e.code in (401, 409):
+            raise RuntimeError(
+                f"OpenAlex rejected the API key (HTTP {e.code}). Re-check "
+                "OPENALEX_API_KEY against https://openalex.org/settings/api, "
+                "or unset it to fall back to keyless access — do not retry "
+                "the same key."
+            ) from None
+        if key and e.code == 403:
+            # Dual-cause status: disambiguate with the probe (see docstring).
+            # Only a CONFIRMED-dead key raises; a live/unverifiable key means
+            # the 403 was parameter-shaped.
+            if litrev_openalex_key_ok(key, timeout) is False:
                 raise RuntimeError(
-                    f"OpenAlex rejected the API key (HTTP {e.code}). Re-check "
+                    "OpenAlex rejected the API key (HTTP 403, and the key "
+                    "also failed a direct /rate-limit check). Re-check "
                     "OPENALEX_API_KEY against https://openalex.org/settings/api, "
-                    "or unset it to fall back to keyless access — do not retry "
-                    "the same key."
+                    "or unset it to fall back to keyless access."
                 ) from None
-            if key and e.code == 403:
-                # Dual-cause status: disambiguate with the probe (see docstring).
-                # Only a CONFIRMED-dead key raises; a live/unverifiable key means
-                # the 403 was parameter-shaped.
-                if litrev_openalex_key_ok(key, timeout) is False:
-                    raise RuntimeError(
-                        "OpenAlex rejected the API key (HTTP 403, and the key "
-                        "also failed a direct /rate-limit check). Re-check "
-                        "OPENALEX_API_KEY against https://openalex.org/settings/api, "
-                        "or unset it to fall back to keyless access."
-                    ) from None
-                if strict:
-                    raise _lookup_failed(url, "HTTP 403") from None
-                return None
-            if e.code == 429:
-                # One short retry: a burst 429 clears in seconds; a budget 429
-                # does not.
-                if attempt == 0:
-                    time.sleep(2)
-                    continue
-                if key:
-                    raise RuntimeError(
-                        "The OpenAlex API key is over its usage limit (HTTP 429) "
-                        "— most commonly the daily budget is exhausted (resets at "
-                        "00:00 UTC). Continue with the non-OpenAlex sources."
-                    ) from None
-            if strict and e.code != 404:
-                raise _lookup_failed(url, f"HTTP {e.code}") from None
-            return None
-        except Exception as e:  # noqa: BLE001 — best-effort network catch, degrade to None
             if strict:
-                raise _lookup_failed(url, f"{type(e).__name__}: {e}") from None
+                raise _lookup_failed(url, "HTTP 403") from None
             return None
-    return None
+        if e.code == 429 and key:
+            # The retries are spent: a burst 429 clears in seconds, a budget 429 does not.
+            raise RuntimeError(
+                "The OpenAlex API key is over its usage limit (HTTP 429) "
+                "— most commonly the daily budget is exhausted (resets at "
+                "00:00 UTC). Continue with the non-OpenAlex sources."
+            ) from None
+        if strict and e.code not in (404, 410):
+            raise _lookup_failed(url, f"HTTP {e.code}") from None
+        return None
+    except Exception as e:  # noqa: BLE001 — best-effort network catch, degrade to None
+        if strict:
+            raise _lookup_failed(url, _reason(e)) from None
+        return None
 
 
 def litrev_get(url: str, timeout: float = 15, strict: bool = False) -> dict | None:
-    """GET `url` and JSON-decode. One 2s retry on HTTP 429; None on any error —
-    or, with `strict`, None only for a 404 and RuntimeError for any other
-    failure, so a caller can report it."""
+    """GET `url` and JSON-decode, under the retry policy (`_open`). None on any
+    error — or, with `strict`, None only for a 404 or 410 (the source's answer)
+    and `LookupFailed` for any other failure, so a caller can report it."""
     c = litrev_contact()
     ua = _UA + (f" (mailto:{c})" if c else "")
     ua = ua.encode("ascii", "ignore").decode("ascii")
-    for attempt in (0, 1):
-        req = urllib.request.Request(url, headers={"User-Agent": ua})
-        try:
-            with urllib.request.urlopen(req, timeout=timeout) as r:
-                return json.loads(r.read().decode("utf-8"))
-        except urllib.error.HTTPError as e:
-            if e.code == 429 and attempt == 0:
-                time.sleep(2)
-                continue
-            if strict and e.code != 404:
-                raise _lookup_failed(url, f"HTTP {e.code}") from None
-            return None
-        except Exception as e:  # noqa: BLE001 — best-effort network catch, degrade to None
-            if strict:
-                raise _lookup_failed(url, f"{type(e).__name__}: {e}") from None
-            return None
-    return None
+    req = urllib.request.Request(url, headers={"User-Agent": ua})
+    try:
+        with _open(req, timeout) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        if strict and e.code not in (404, 410):
+            raise _lookup_failed(url, f"HTTP {e.code}") from None
+        return None
+    except Exception as e:  # noqa: BLE001 — best-effort network catch, degrade to None
+        if strict:
+            raise _lookup_failed(url, _reason(e)) from None
+        return None
 
 
 def quote_doi_path(doi: str) -> str:
@@ -226,8 +286,9 @@ def openalex_authors(w: dict) -> str | None:
 def litrev_head(url: str, timeout: float = 10) -> int | None:
     """HEAD `url` WITHOUT following redirects; return the origin server's own
     status (so doi.org returns 302 for a registered DOI and 404 for an
-    unregistered one — not the publisher's status). One 2s retry on 429.
-    Returns None only when no status could be obtained (connection/timeout)."""
+    unregistered one — not the publisher's status), under the retry policy
+    (`_open`). Returns None only when no status could be obtained
+    (connection/timeout)."""
     c = litrev_contact()
     ua = (_UA + (f" (mailto:{c})" if c else "")).encode("ascii", "ignore").decode("ascii")
 
@@ -236,19 +297,14 @@ def litrev_head(url: str, timeout: float = 10) -> int | None:
             return None
 
     opener = urllib.request.build_opener(NoRedirect)
-    for attempt in (0, 1):
-        req = urllib.request.Request(url, headers={"User-Agent": ua}, method="HEAD")
-        try:
-            with opener.open(req, timeout=timeout) as r:
-                return r.status
-        except urllib.error.HTTPError as e:
-            if e.code == 429 and attempt == 0:
-                time.sleep(2)
-                continue
-            return e.code
-        except Exception:  # noqa: BLE001 — best-effort network catch, degrade to None
-            return None
-    return None
+    req = urllib.request.Request(url, headers={"User-Agent": ua}, method="HEAD")
+    try:
+        with _open(req, timeout, opener) as r:
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
+    except Exception:  # noqa: BLE001 — best-effort network catch, degrade to None
+        return None
 
 
 DO_NOT_CITE_UPDATES = frozenset({"retraction", "partial_retraction", "withdrawal", "removal"})
@@ -319,12 +375,15 @@ def crossref_updates(m: dict) -> dict:
 def verify_dois(dois: list[str]) -> dict[str, dict]:
     """Resolve each DOI against CrossRef, with a doi.org HEAD fallback for
     DataCite/mEDRA/arXiv DOIs. Returns {doi: {ok, title?, authors?, year?,
-    journal?, retracted?, concern?, updates?, notice_for?, registry?, error?}}
-    where:
+    journal?, retracted?, concern?, updates?, notice_for?, registry?, error?,
+    failed?}} where:
       ok=True  — resolves (CrossRef hit, or doi.org 2xx/3xx);
-      ok=False — does NOT resolve (doi.org 404; likely fabricated or typo);
-      ok=None  — could not be verified (network/transient/5xx); do not flag as
+      ok=False — does NOT resolve (doi.org 404/410; likely fabricated or typo);
+      ok=None  — could not be verified (a source failed); do not flag as
                  fabricated.
+    `failed` lists each source that gave no answer and why ("api.crossref.org:
+    HTTP 503") — kept apart from a not-found: a DOI Crossref could not be asked
+    about has `registry` None (unknown), not "non-crossref".
     On a CrossRef hit (see `crossref_updates` for where Crossref puts these):
       retracted  — True when the work is retracted, partially retracted,
                    withdrawn or removed (`DO_NOT_CITE_UPDATES`), or its title
@@ -351,7 +410,12 @@ def verify_dois(dois: list[str]) -> dict[str, dict]:
             out[d] = {"ok": False, "error": "dot-segment in DOI"}
             continue
         enc = quote_doi_path(d)
-        j = litrev_get(f"https://api.crossref.org/works/{enc}")
+        failed: list[str] = []
+        try:
+            j = litrev_get(f"https://api.crossref.org/works/{enc}", strict=True)
+        except LookupFailed as e:
+            j = None
+            failed.append(str(e))
         time.sleep(0.06)
         if j and "message" in j:
             m = j["message"]
@@ -378,22 +442,26 @@ def verify_dois(dois: list[str]) -> dict[str, dict]:
         # across all registration agencies, so its verdict decides ok.
         code = litrev_head(f"https://doi.org/{enc}")
         if code is not None and 200 <= code < 400:
-            out[d] = {"ok": True, "registry": "non-crossref", "retracted": None}
-        elif code == 404:
+            out[d] = {"ok": True, "registry": None if failed else "non-crossref", "retracted": None}
+        elif code in (404, 410):
             out[d] = {"ok": False}
         else:
-            out[d] = {"ok": None, "error": "unverified (network)", "retracted": None}
+            failed.append(f"doi.org: {f'HTTP {code}' if code else 'no answer (network)'}")
+            out[d] = {"ok": None, "error": f"unverified ({failed[-1]})", "retracted": None}
+        if failed:
+            out[d]["failed"] = failed
     return out
 
 
-def crossref_lookup(ref_string: str, strict: bool = False) -> dict | None:
+def crossref_lookup(ref_string: str) -> dict | None:
     """Find a DOI from a free-text citation (author/title/year). Returns the
-    top CrossRef match as {doi, title, authors, year, score} or None. Use when you have
-    a citation's details but not its DOI — this is the alternative to guessing.
-    With `strict`, a failed request (anything but an answer, or a 404) raises
-    RuntimeError instead of returning None, so "no match" and "not asked" differ."""
+    top CrossRef match as {doi, title, authors, year, score}, or None when
+    Crossref has no match. Use when you have a citation's details but not its
+    DOI — this is the alternative to guessing. A request that failed (after the
+    retries) raises `LookupFailed` naming the host and reason, so "no match"
+    and "could not ask" never look alike."""
     q = urllib.parse.quote(ref_string)
-    j = litrev_get(f"https://api.crossref.org/works?query.bibliographic={q}&rows=1", strict=strict)
+    j = litrev_get(f"https://api.crossref.org/works?query.bibliographic={q}&rows=1", strict=True)
     items = (j or {}).get("message", {}).get("items", [])
     if not items:
         return None
@@ -412,14 +480,16 @@ def search_openalex(query: str, n: int = 10, filters: str = "") -> list[dict]:
     fields — journals, conference proceedings, and preprints). Returns up to n
     hits as [{doi, title, authors, year, cited_by, venue, oa_url}]. `filters` is
     an OpenAlex filter string, e.g. 'from_publication_date:2022-01-01' or
-    'type:article'. Raises RuntimeError only when a configured OPENALEX_API_KEY
-    is rejected or over its daily budget; with no key set, requests go out
-    unauthenticated — do not retry a rejected key anonymously mid-sweep,
-    continue with the non-OpenAlex sources."""
+    'type:article'. No hit is []; a request that failed (after the retries)
+    raises `LookupFailed` naming the host and reason, and a configured
+    OPENALEX_API_KEY that is rejected or over its daily budget raises
+    RuntimeError; with no key set, requests go out unauthenticated — do not
+    retry a rejected key anonymously mid-sweep, continue with the non-OpenAlex
+    sources."""
     q = urllib.parse.quote(query)
     flt = f"&filter={filters}" if filters else ""
     j = litrev_openalex_get(
-        f"https://api.openalex.org/works?search={q}&per-page={min(n, 25)}&sort=cited_by_count:desc{flt}"
+        f"https://api.openalex.org/works?search={q}&per-page={min(n, 25)}&sort=cited_by_count:desc{flt}", strict=True
     )
     out = []
     for w in (j or {}).get("results", [])[:n]:
@@ -443,17 +513,28 @@ def expand_citations(doi: str, n_backward: int = 50, n_forward: int = 15) -> dic
     citations), via `filter=cited_by:<id>`, sorted most-cited first.
     `cited_by` is the forward step — papers that cite this one (incoming
     citations), via `filter=cites:<id>`. Each entry is {doi, title, authors,
-    year, cited_by}. Three OpenAlex requests total (up to five when a degraded
-    list query retries without `authorships`); returns empty lists when the
-    DOI is unknown to OpenAlex or a transient error hit the list endpoint.
-    Raises RuntimeError only when a configured OPENALEX_API_KEY is rejected
-    (401/409) or over its usage limit (429 after one retry); with no key set,
-    requests go out unauthenticated — do not retry a rejected key anonymously."""
+    year, cited_by}. Three OpenAlex requests total (up to five when a list
+    query is retried without `authorships`); returns empty lists when the DOI
+    is unknown to OpenAlex. A request that failed (after the retries) leaves
+    its list empty and is named, with its reason, in `failed` — absent when
+    everything answered. Raises RuntimeError only when a configured
+    OPENALEX_API_KEY is rejected (401/409) or over its usage limit; with no key
+    set, requests go out unauthenticated — do not retry a rejected key
+    anonymously."""
     enc = quote_doi_path(doi)
-    work = litrev_openalex_get(f"https://api.openalex.org/works/doi:{enc}?select=id")
+    failed: list[str] = []
+
+    def _get(url: str) -> dict | None:
+        try:
+            return litrev_openalex_get(url, strict=True)
+        except LookupFailed as e:
+            failed.append(str(e))
+            return None
+
+    work = _get(f"https://api.openalex.org/works/doi:{enc}?select=id")
     work_id = ((work or {}).get("id") or "").rsplit("/", 1)[-1]
     if not work_id:
-        return {"references": [], "cited_by": []}
+        return {"references": [], "cited_by": [], **({"failed": failed} if failed else {})}
 
     def _rows(results: list) -> list[dict]:
         out = []
@@ -469,18 +550,21 @@ def expand_citations(doi: str, n_backward: int = 50, n_forward: int = 15) -> dic
 
     def _list(filter_expr: str, n: int) -> list[dict]:
         base = f"https://api.openalex.org/works?filter={filter_expr}&sort=cited_by_count:desc&per-page={min(n, 100)}"
-        j = litrev_openalex_get(base + "&select=doi,title,publication_year,cited_by_count,authorships")
-        if j is None:
-            # litrev_openalex_get maps a select rejection and a transient
-            # error to the same None; one retry without `authorships` makes
-            # the worst case an authorless expansion, not an empty one.
-            j = litrev_openalex_get(base + "&select=doi,title,publication_year,cited_by_count")
+        seen = len(failed)
+        j = _get(base + "&select=doi,title,publication_year,cited_by_count,authorships")
+        if j is None and len(failed) > seen:
+            # A rejected `select` fails like an outage; one query without
+            # `authorships` makes the worst case an authorless expansion.
+            j = _get(base + "&select=doi,title,publication_year,cited_by_count")
+            if j is not None:
+                del failed[seen:]
         return _rows((j or {}).get("results", []))
 
-    return {
+    out = {
         "references": _list(f"cited_by:{work_id}", n_backward),
         "cited_by": _list(f"cites:{work_id}", n_forward),
     }
+    return {**out, "failed": failed} if failed else out
 
 
 def html_decode(s: str) -> str:
@@ -618,8 +702,9 @@ def _arxiv_id_from_doi(doi: str | None) -> str | None:
 def _http_text(url: str, timeout: float = 15, accept: str | None = None, strict: bool = False) -> str | None:
     """GET `url` and return the decoded body as text (no JSON parse). Sends the
     polite-pool User-Agent and an optional Accept header (used for DOI content
-    negotiation). Returns None on any network/decoding error — with `strict`,
-    only on a 404, raising RuntimeError for any other failure."""
+    negotiation), under the retry policy (`_open`). Returns None on any
+    network/decoding error — with `strict`, only on a 404 or 410, raising
+    `LookupFailed` for any other failure."""
     c = litrev_contact()
     ua = (_UA + (f" (mailto:{c})" if c else "")).encode("ascii", "ignore").decode("ascii")
     headers = {"User-Agent": ua}
@@ -627,11 +712,11 @@ def _http_text(url: str, timeout: float = 15, accept: str | None = None, strict:
         headers["Accept"] = accept
     req = urllib.request.Request(url, headers=headers)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with _open(req, timeout) as r:
             return r.read().decode("utf-8", "replace")
     except _NET_ERRORS as e:
-        if strict and getattr(e, "code", None) != 404:
-            raise _lookup_failed(url, f"{type(e).__name__}: {e}") from None
+        if strict and getattr(e, "code", None) not in (404, 410):
+            raise _lookup_failed(url, _reason(e)) from None
         return None
 
 
@@ -826,7 +911,13 @@ def _crossref_published_doi(title: str | None, authors: str | None, strict: bool
     arXiv DOI."""
     if not title:
         return None
-    hit = crossref_lookup(title + (f" {_authors_text(authors)}" if authors else ""), strict=strict)
+    q = title + (f" {_authors_text(authors)}" if authors else "")
+    try:
+        hit = crossref_lookup(q)
+    except LookupFailed:
+        if strict:
+            raise
+        return None
     if not hit:
         return None
     d = _clean_doi(hit.get("doi"))
@@ -848,32 +939,26 @@ def litrev_s2_key() -> str | None:
 def _s2_published_doi(arxiv_id: str | None, timeout: float = 15, strict: bool = False) -> str | None:
     """Semantic Scholar externalIds.DOI for an arXiv id (Graph API), or None.
     Asked only with S2_API_KEY, sent as `x-api-key` (never in the URL); the
-    contact address is not sent (it is for Crossref and doi.org). One retry
-    after 1.1 s on 429 (a key allows one request a second)."""
+    contact address is not sent (it is for Crossref and doi.org). Retried
+    under the policy (`_open`)."""
     key = litrev_s2_key()
     if not arxiv_id or not key:
         return None
     url = f"https://api.semanticscholar.org/graph/v1/paper/arXiv:{urllib.parse.quote(arxiv_id, safe='')}?fields=externalIds"
-    obj = None
-    for attempt in (0, 1):
-        req = urllib.request.Request(url, headers={"User-Agent": _UA, "x-api-key": key})
-        try:
-            with urllib.request.urlopen(req, timeout=timeout) as r:
-                obj = json.loads(r.read().decode("utf-8"))
-            break
-        except urllib.error.HTTPError as e:
-            if e.code == 429 and attempt == 0:
-                time.sleep(1.1)
-                continue
-            if e.code in (401, 403):
-                raise RuntimeError(f"Semantic Scholar refused S2_API_KEY (HTTP {e.code})") from None
-            if strict and e.code != 404:
-                raise _lookup_failed(url, f"HTTP {e.code}") from None
-            return None
-        except _NET_ERRORS as e:
-            if strict:
-                raise _lookup_failed(url, f"{type(e).__name__}: {e}") from None
-            return None
+    req = urllib.request.Request(url, headers={"User-Agent": _UA, "x-api-key": key})
+    try:
+        with _open(req, timeout) as r:
+            obj = json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            raise RuntimeError(f"Semantic Scholar refused S2_API_KEY (HTTP {e.code})") from None
+        if strict and e.code not in (404, 410):
+            raise _lookup_failed(url, f"HTTP {e.code}") from None
+        return None
+    except _NET_ERRORS as e:
+        if strict:
+            raise _lookup_failed(url, _reason(e)) from None
+        return None
     ext = obj.get("externalIds") if isinstance(obj, dict) else None
     d = _clean_doi(ext.get("DOI") if isinstance(ext, dict) else None)
     return d if d and not is_arxiv_doi(d) else None
@@ -1008,17 +1093,27 @@ def dedupe_records(records: list[dict]) -> list[dict]:
 def to_bibtex(dois: list[str], timeout: float = 20) -> dict[str, str]:
     """Fetch a BibTeX entry per DOI via DOI content negotiation: GET
     https://doi.org/<DOI> with `Accept: application/x-bibtex`. Returns
-    {doi: bibtex} for the DOIs that resolved (failures are omitted). Run
-    verify_dois first so only real DOIs reach here; the returned entries KEEP
-    the DOI field — stripping it is a downstream bibtex_tidy(drop_doi=True)
-    choice, never done here."""
+    {doi: bibtex} for the DOIs that resolved; a DOI doi.org does not know
+    (404/410) is omitted, and one that could not be fetched (a failure after
+    the retries) maps to an `@comment{…}` naming the source and reason, which
+    BibTeX ignores — so a missing entry is never silent. Run verify_dois first
+    so only real DOIs reach here; the returned entries KEEP the DOI field —
+    stripping it is a downstream bibtex_tidy(drop_doi=True) choice, never done
+    here."""
     out: dict[str, str] = {}
     for raw in dois:
         d = _clean_doi(raw)
         if not d:
             continue
-        txt = _http_text(f"https://doi.org/{quote_doi_path(d)}", timeout=timeout, accept="application/x-bibtex")
-        time.sleep(0.06)
+        try:
+            txt = _http_text(
+                f"https://doi.org/{quote_doi_path(d)}", timeout=timeout, accept="application/x-bibtex", strict=True
+            )
+        except LookupFailed as e:
+            out[d] = f"@comment{{to_bibtex: {d} not fetched ({e}); re-run to retry}}"
+            continue
+        finally:
+            time.sleep(0.06)
         if txt and "@" in txt:
             out[d] = txt.strip()
     return out

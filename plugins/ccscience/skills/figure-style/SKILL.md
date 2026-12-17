@@ -40,7 +40,7 @@ per-panel crop boxes the QA loop uses. The comparator colours `focal_palette`
 returns keep WCAG 2.x's 3:1 contrast on white and the annotation grey
 (`META_GREY`) 4.5:1; `bar_with_points` and `strip_with_median` leave NaN out as
 missing and seed their jitter (`seed=0`), so a re-run draws the same figure;
-`goodness_arrow` points the way its text says (`better=` overrides);
+`goodness_arrow` reads its direction only from "lower is better" (is/are/=, spaced, hyphenated or underscored) or "the lower, the better"; with no such form, a direction word or a verdict sign (better, good, ↓, `\downarrow`, …) raises, as do forms that disagree or come with a negation — pass `better=`;
 `end_of_line_labels` labels the last finite point, the same step on a log axis.
 
 ## §0 Scope

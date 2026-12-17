@@ -189,6 +189,32 @@ exemption cases need `/proc`. The suite itself needs 3.11+. To check the hook's
 3.10 floor, point `COMPACT_GATE_TEST_PYTHON` at a 3.10 interpreter. That runs
 only the hook under it.
 
+## Behavioural — `bib-audit`'s scenario fuzzer (`test_bib_audit_fuzz.py`)
+
+The gate of spec S7 (`bib_audit_spec.md`). It plays seeded sequences of 3–5 audits of
+one corpus (`fixtures/bibaudit_fuzz/corpus.bib`: retracted works, a wrong DOI, a malformed one, a preprint cited with
+its journal DOI, an arXiv paper cited under its first version's title, a DataCite record, a DOI-less DBLP paper, a book
+Crossref lists without authors, the same paper twice, an entry no source knows), with edits drawn between runs (title
+word changed, subtitle added, rekey, the key given to another work, rules-version change, review answer) and a network
+fault drawn per run and host (5xx, persistent 503, 429 with Retry-After 10 or 3600, 403, timeout, a body cut short, a
+challenge page, or the whole run offline). After every run it checks the nine invariants of S7 against the corpus
+audited once on a healthy network; a failure is reported with its seed, its run sequence and a shrunk shortest
+reproduction.
+
+The network is `urlopen` replaced by recorded answers (`fixtures/bibaudit_fuzz/answers/`, one JSON file per host,
+keyed by request; batched requests are composed from their single-item answers) and time by a virtual clock, so a seed
+replays in a few seconds. A request with no recorded answer is a test error naming its URL. After a kernel change asks
+for new URLs, record them from the live services, healthy, paced and without credentials:
+
+```bash
+python3 tests/test_bib_audit_fuzz.py --record --seeds 1000   # fetch what the fixtures lack
+python3 tests/test_bib_audit_fuzz.py --seeds 1000            # the gate before a review: a table per invariant
+```
+
+pytest runs 30 seeds, checks that the healthy audit of the corpus is what the corpus says, and runs the self-check: a
+small known-bad patch per invariant, applied to a copy of the kernel, must be reported as that invariant. A patch whose
+anchor no longer matches the kernel fails with a message to update `MUTANTS`.
+
 ## When a check fails
 
 The message names the offending file and value. Three cases need a test edit

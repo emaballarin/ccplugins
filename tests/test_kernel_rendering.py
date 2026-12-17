@@ -73,7 +73,7 @@ def test_goodness_arrow_points_the_way_its_text_says(plt, text, axis, arrow):
 
 @pytest.mark.parametrize(
     "text, arrow",
-    [("loss (lower = better)", "↓"), ("lower-is-better", "↓"), ("better = lower", "↓"), ("accuracy: higher = better", "↑")],
+    [("loss (lower = better)", "↓"), ("lower-is-better", "↓"), ("accuracy: higher = better", "↑")],
 )
 def test_goodness_arrow_reads_the_direction_anywhere_in_its_text(plt, text, arrow):
     _fig, ax = plt.subplots()
@@ -86,12 +86,6 @@ def test_goodness_arrow_reads_the_direction_anywhere_in_its_text(plt, text, arro
     [
         ("lower = worse", "↑"),
         ("higher is worse", "↓"),
-        ("better", "↑"),
-        ("faster = better", "↑"),
-        ("slower = worse", "↑"),
-        ("worse", "↑"),
-        ("error (worse)", "↑"),
-        ("higher recall, lower cost", "↑"),
         ("higher = better, lower = worse", "↑"),
     ],
 )
@@ -494,17 +488,6 @@ def test_pdf_outline_reads_pymupdf_when_pdfium_is_absent(monkeypatch, tmp_path, 
         assert pdfx.pdf_outline(str(doc)) == [{"page": 1, "heading": "Introduction", "level": 1}]
 
 
-@pytest.mark.parametrize(
-    "text",
-    ["the lower the better", "lower loss is better", "lower values are better", "lower → better",
-     "higher error = worse", "better when lower"],
-)
-def test_goodness_arrow_pairs_direction_and_verdict_across_a_clause(plt, text):
-    _fig, ax = plt.subplots()
-    figstyle.goodness_arrow(ax, text)
-    assert ax.texts[-1].get_text().startswith("↓"), text
-
-
 def test_goodness_arrow_refuses_a_direction_and_verdict_in_separate_clauses(plt):
     _fig, ax = plt.subplots()
     with pytest.raises(ValueError, match="better="):
@@ -514,60 +497,212 @@ def test_goodness_arrow_refuses_a_direction_and_verdict_in_separate_clauses(plt)
 @pytest.mark.parametrize(
     "text, arrow",
     [
+        ("the lower the better", "↓"),
+        ("the lower, the better", "↓"),
+        ("the higher the better", "↑"),
+        ("the fewer, the worse", "↑"),
+        ("error (lower = better)", "↓"),
+        ("loss: higher is worse", "↓"),
+        ("Lower Is Better", "↓"),
         ("error at higher resolution (lower is better)", "↓"),
         ("loss with more data (lower is better)", "↓"),
-        ("the lower, the better", "↓"),
         ("accuracy vs. size: higher is better", "↑"),
-        ("error below 0.5 is better when lower", "↓"),
-    ],
-)
-def test_goodness_arrow_pairs_the_verdict_with_its_nearest_direction_word(plt, text, arrow):
-    _fig, ax = plt.subplots()
-    figstyle.goodness_arrow(ax, text)
-    assert ax.texts[-1].get_text().startswith(arrow), text
-
-
-@pytest.mark.parametrize("text", ["lower than 0.5 is better", "lower vs. baseline is better"])
-def test_goodness_arrow_does_not_end_a_clause_at_a_decimal_point_or_vs(plt, text):
-    _fig, ax = plt.subplots()
-    figstyle.goodness_arrow(ax, text)
-    assert ax.texts[-1].get_text().startswith("↓"), text
-
-
-@pytest.mark.parametrize(
-    "text, arrow",
-    [
-        ("lower values are better than higher ones", "↓"),
-        ("fewer errors is better than more", "↓"),
         ("smaller is better than larger", "↓"),
         ("higher is better than lower", "↑"),
-        ("more data is better than less", "↑"),
-        ("larger batches are better than smaller ones", "↑"),
+        ("more is better", "↑"),
+        ("greater = better", "↑"),
+        ("fewer are better", "↓"),
+        ("less is worse", "↑"),
+        ("accuracy (higher is better; more seeds in grey)", "↑"),
     ],
 )
-def test_goodness_arrow_prefers_the_direction_word_before_the_verdict(plt, text, arrow):
+def test_goodness_arrow_reads_its_two_unambiguous_forms_anywhere(plt, text, arrow):
     _fig, ax = plt.subplots()
     figstyle.goodness_arrow(ax, text)
     assert ax.texts[-1].get_text().startswith(arrow), text
 
 
 @pytest.mark.parametrize(
-    "text, arrow",
+    "text",
     [
-        ("better with fewer parameters", "↓"),
-        ("better when smaller", "↓"),
-        ("better with more data", "↑"),
-        ("better with fewer rather than more parameters", "↓"),
+        # phrasings the earlier clause-and-nearest-word reading guessed at
+        "better = lower",
+        "lower loss is better",
+        "lower values are better",
+        "lower → better",
+        "higher error = worse",
+        "better when lower",
+        "error below 0.5 is better when lower",
+        "lower than 0.5 is better",
+        "lower vs. baseline is better",
+        "lower values are better than higher ones",
+        "lower loss is better than higher",
+        "fewer errors is better than more",
+        "more data is better than less",
+        "larger batches are better than smaller ones",
+        "better with fewer parameters",
+        "better when smaller",
+        "better with more data",
+        "better with fewer rather than more parameters",
+        # a verdict sign in any other wording, which once pointed up by default
+        "better",
+        "worse",
+        "error (worse)",
+        "faster = better",
+        "slower = worse",
+        "Runtime (shorter is better)",
+        "Cost (cheaper is better)",
+        "Memory (bigger is worse)",
+        "lowest is best",
+        "less is preferred",
+        "a preferable setting",
+        "worst case",
+        "FID ↓",
+        "accuracy ↑",
+        # no leading "the"
+        "lower the better",
+        # no direction word inside a word or after a hyphen
+        "slower is better",
+        "label-less is better",
     ],
 )
-def test_goodness_arrow_reads_a_direction_word_after_the_verdict_when_none_precedes(plt, text, arrow):
+def test_goodness_arrow_refuses_any_other_wording(plt, text):
     _fig, ax = plt.subplots()
-    figstyle.goodness_arrow(ax, text)
-    assert ax.texts[-1].get_text().startswith(arrow), text
+    with pytest.raises(ValueError, match="better="):
+        figstyle.goodness_arrow(ax, text)
 
 
 @pytest.mark.parametrize("text", ["lower is better and higher is better", "higher = better; lower = better"])
 def test_goodness_arrow_still_refuses_pairs_that_disagree(plt, text):
+    _fig, ax = plt.subplots()
+    with pytest.raises(ValueError, match="better="):
+        figstyle.goodness_arrow(ax, text)
+
+
+def test_goodness_arrow_draws_a_refused_text_when_better_is_given(plt):
+    _fig, ax = plt.subplots()
+    figstyle.goodness_arrow(ax, "FID ↓", better="lower")
+    assert ax.texts[-1].get_text() == "↓ FID ↓"
+
+
+@pytest.mark.parametrize(
+    "text, arrow",
+    [
+        ("fewer is better", "↓"),
+        ("smaller = better", "↓"),
+        ("more is worse", "↓"),
+        ("greater are worse", "↓"),
+        ("larger is better", "↑"),
+        ("less is better", "↓"),
+        ("lower_is_better", "↓"),
+        ("lower\u2010is\u2010better", "↓"),
+        ("lower\u2011is\u2011better", "↓"),
+        ("lower\u2212is\u2212better", "↓"),
+        ("No. of parameters (lower is better)", "↓"),
+    ],
+)
+def test_goodness_arrow_pins_each_direction_word_and_separator(plt, text, arrow):
+    _fig, ax = plt.subplots()
+    figstyle.goodness_arrow(ax, text)
+    assert ax.texts[-1].get_text().startswith(arrow), text
+
+
+@pytest.mark.parametrize(
+    "text, arrow",
+    [
+        ("accuracy", "↑"),
+        ("Lowercase ratio", "↑"),
+        ("lowered threshold", "↑"),
+        ("", "↑"),
+        ("Accuracy (not normalised)", "↑"),
+        ("label-less ratio", "↑"),
+        ("slower ratio", "↑"),
+    ],
+)
+def test_goodness_arrow_without_a_verdict_or_direction_word_points_up(plt, text, arrow):
+    _fig, ax = plt.subplots()
+    figstyle.goodness_arrow(ax, text)
+    assert ax.texts[-1].get_text().startswith(arrow), text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Loss (not higher-is-better)",
+        "lower is better, never at small batch",
+        "neither higher nor lower is better",
+        "lower is better for neither split",
+        "lower is better, nor is it stable",
+        "lower is better unless clipped",
+        "whether lower is better",
+        "lower is better (may depend on the task)",
+        "lower is better (depends on the task)",
+        "higher-is-better doesn't hold here",
+        "higher-is-better doesn’t hold here",
+    ],
+)
+def test_goodness_arrow_refuses_a_form_under_a_negation_or_condition(plt, text):
+    _fig, ax = plt.subplots()
+    with pytest.raises(ValueError, match="better="):
+        figstyle.goodness_arrow(ax, text)
+
+
+@pytest.mark.parametrize(
+    "text, arrow",
+    [
+        ("Lower bound (higher is better)", "↑"),
+        ("Error at higher resolution (lower is better)", "↓"),
+        ("error (lower is better; higher spread is worse)", "↓"),
+        ("FID ↓ (lower is better)", "↓"),
+        ("loss_lower_is_better", "↓"),
+        ("val_loss (lower_is_better)", "↓"),
+    ],
+)
+def test_goodness_arrow_a_deciding_form_wins_over_other_words(plt, text, arrow):
+    _fig, ax = plt.subplots()
+    figstyle.goodness_arrow(ax, text)
+    assert ax.texts[-1].get_text().startswith(arrow), text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "lower",
+        "Lower bound",
+        "higher recall, lower cost",
+        "Error (lower is good)",
+        "higher = bad",
+        "Accuracy good",
+        "Cost (bad)",
+        "Accuracy (preferred)",
+        "FID $\\downarrow$",
+        "Accuracy $\\uparrow$",
+        "Score $\\Uparrow$",
+        "Loss $\\Downarrow$",
+        "Accuracy ⬆",
+        "Loss ⬇",
+        "Accuracy ▲",
+        "Loss ▼",
+    ],
+)
+def test_goodness_arrow_refuses_a_stray_direction_word_or_verdict_sign(plt, text):
+    _fig, ax = plt.subplots()
+    with pytest.raises(ValueError, match="better="):
+        figstyle.goodness_arrow(ax, text)
+
+
+@pytest.mark.parametrize(
+    "text, arrow",
+    [("lowerisbetter", "↑"), ("lower=better", "↓"), ("the lower,the better", "↓"), ("Accuracy (not normalised)", "↑")],
+)
+def test_goodness_arrow_separators_are_spaces_hyphens_or_none_around_eq_and_comma(plt, text, arrow):
+    _fig, ax = plt.subplots()
+    figstyle.goodness_arrow(ax, text)
+    assert ax.texts[-1].get_text().startswith(arrow), text
+
+
+@pytest.mark.parametrize("text", ["lower isbetter", "loweris better", "the lower,thebetter"])
+def test_goodness_arrow_words_of_a_form_run_together_are_no_form(plt, text):
     _fig, ax = plt.subplots()
     with pytest.raises(ValueError, match="better="):
         figstyle.goodness_arrow(ax, text)

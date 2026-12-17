@@ -3,7 +3,7 @@
 All notable changes to the `ccsci` plugin are documented here.
 This project adheres to [Semantic Versioning](https://semver.org/).
 
-## 0.10.6 — 2026-12-16
+## 0.10.6 — 2026-12-17
 
 Bug fixes, each with a regression test that fails on 0.10.5.
 
@@ -15,23 +15,61 @@ Bug fixes, each with a regression test that fails on 0.10.5.
   failed or offline re-check says so.
 - **bib-audit ignored an entry's own DOI.** It stripped the DOI (and any identifier in a URL) before the
   lookup, so every entry was found by title. DOIs are now read first and checked at the agency that
-  registered them (Crossref, DataCite, else doi.org), and arXiv, PMLR, JMLR, NeurIPS and OpenReview ids in a
-  URL steer the lookup; the cache keeps every entry's identifiers, whatever the outcome and across a rules
-  change, so a re-run (and `recheck`) uses them again. A DataCite record settles only an entry no other
-  source knows, after every other check, and never rewrites it, also when given on review. A lookup that met
-  a failure (a refusal other than a 404, a challenge page in any kind of answer or in the HTTP cache, an
-  empty or plain-text JSON answer, a server or network error, a failed batch, or an offline cache miss)
-  leaves its entry unchecked and uncached; an entry that fails on two runs in a row goes to the review
-  queue, naming the source, and a later success clears the count. A failure never overwrites an entry
-  already settled in the cache. Name evidence or a journal authority that fails is retried on the next run,
-  and after two runs in a row the entry is cached without it, with a notice. A paper's title in an arXiv
-  feed is never read as a challenge page, and a byte-order mark before BibTeX is accepted. Caches re-audit
-  once.
+  registered them (Crossref, DataCite, else doi.org), and an arXiv id in a URL steers the lookup (PMLR,
+  JMLR, NeurIPS and OpenReview ids in a URL are kept with the entry's identifiers). One identity rule
+  decides whether a record is the entry's work: the first authors agree, and the titles are equal (up to two
+  typos) or similar; a similar title also needs the years within one, unless the entry gives the identifier
+  itself or the registry links the published version, and, for arXiv identifiers (papers renamed between
+  versions), a record with the identical author list matches whatever its title. A DOI stays the user's
+  after a hand edit only if the user wrote it (in the entry, in `orig.bib`, or as recorded in the store's
+  `written`) and the year moved at most one: a sibling paper ("Semi-" → "Self-supervised", 2020 → 2023)
+  never inherits it. Titles and names in Cyrillic, Greek and CJK are compared, and a Greek letter written in
+  LaTeX equals its Unicode form. "RETRACTED:" and "Notice of Retraction:" are ignored on both titles, so a
+  pulled paper still matches, by DOI or by search, and its retraction is reported. Titles whose numbers or
+  roman numerals differ ("Part 1"/"Part 2") never match. An @dataset or @software entry stays one on every
+  run (the store keeps its kind), and its own DataCite DOI settles it as written: it never becomes the
+  article about it. A DataCite DOI given on review settles the entry as written, an arXiv DOI given on
+  review takes the arXiv path, and a refused one says why. An entry rekeyed and edited at once keeps its
+  identifiers. An entry's own identifier whose record passes settles it: no search result replaces it but a
+  preprint's published version, and a dataset or software record is never the article about it, nor the
+  reverse. A DOI whose record is another paper is named once ("is another paper"), never used for metadata,
+  marks or merging, and removed; if it was recovered rather than written, it is remembered as rejected until
+  the entry settles on it. Duplicates merge only on verified identifiers. Author names are matched through
+  an index: a byline of 1000 names takes under a second (it took minutes).
+- **Network faults were taken for answers.** In bib-audit, every request now ends as an answer (a record, a
+  404 or 410, a search with no match) or a technical failure (a refusal, a challenge page, an empty or
+  plain-text answer, a server or network error, a failed batch, an offline cache miss), recorded with its
+  source, purpose and reason against the entries whose verdict used it. A not-found is cached for 7 days; a
+  failure never is. A host is refused for the rest of the run after three failed attempts in a row or a
+  Retry-After over 120 s (a shorter one is waited for). Before a run ends, every failed request to a host
+  not refused is sent once more, exactly as it was, after a 30 s pause, and an entry is looked up again only
+  if one of its failed requests now answers; a worse result is never kept. A Crossref batch it rejects is
+  asked one DOI at a time, and a single rejected DOI is a not-found. Each entry has a level: unresolved (not
+  cached; the next run re-sends only its failed requests; queued, naming the sources, after two runs that
+  sent them), metadata (corrected and cached; only its retraction check is asked again) or final. A failed
+  request that could give citation fields keeps the entry unresolved, so the next healthy run completes it;
+  name evidence and journal authority never lower a level, but their failure adds a notice. The cache
+  changes only on an answer at least as good, or on review; otherwise the run reports the cached record as
+  not re-verified. A review answer keeps applying across rules changes. `cache.json` keeps verdicts under
+  `entries` and, under `store`, every entry's identifiers, level, pending requests and count by citation key
+  (found by hash, or after a hand edit by key and a similar title, then checked by the identity rule),
+  across rules changes, pruned after 90 days absent; recovered identifiers of an unsettled entry are kept
+  apart as `unverified`; it keeps fields and list values it does not know, and takes over 0.10.5 caches
+  (with `orig.bib` for entries edited since). A paper's title in an arXiv feed is never read as a challenge
+  page, and a byte-order mark before BibTeX is accepted. Caches re-audit once.
+- **One retry policy for every network call**, in bib-audit and literature-review: a connection error (a
+  body cut short included), a timeout, HTTP 429 or a 5xx is retried with exponential backoff, Retry-After
+  honoured up to 120 s (a longer one fails the request); any other 4xx is not retried. In literature-review
+  a source that gave no answer is never reported as a not-found: `crossref_lookup` and `search_openalex`
+  raise `LookupFailed` naming the host and reason, `verify_dois` and `expand_citations` list it under
+  `failed`, `resolve_published` under `resolver_errors`, and `to_bibtex` writes an `@comment` naming the DOI
+  it could not fetch.
 - **`resolve_published` took the wrong record.** arXiv 1706.03762 "resolved" to a re-upload on another
   preprint server, and a look-alike title could match. A candidate must now be a published version with the
   same title (after normalising case, accents, LaTeX, markup, punctuation and spacing, Crossref's subtitle
-  joined; ø, ł, ß, æ and the like transliterated) and first author; a record lacking a title or authors never resolves. Sources that failed are listed
-  in a new `resolver_errors`, a refused Semantic Scholar key included.
+  joined; ø, ł, ß, æ and the like transliterated) and first author; a record lacking a title or authors
+  never resolves. Sources that failed are listed in a new `resolver_errors`, a refused Semantic Scholar key
+  included.
 - **A planted module ran.** `python3 - <<'PY'` recipes put the working folder first on `sys.path`, so a
   `secrets.py` or `json.py` there ran in place of the real module. Every recipe now sets
   `PYTHONSAFEPATH=1`.
@@ -39,14 +77,18 @@ Bug fixes, each with a regression test that fails on 0.10.5.
   hand (`direnv exec . python3`, else `python3`) and ask when a package is missing. `uv run` also wrote
   `.venv` and `uv.lock` into any project it ran in. Semantic Scholar is asked only with `S2_API_KEY`
   (keyless calls answer 429).
-- **figure-style:** the "lower is better" arrow pointed up. Each verdict now pairs with the nearest
-  direction word in its clause, in either order ("lower = better", "the lower, the better", "error at higher
-  resolution (lower is better)", "better when lower"); text naming no direction still points up; a direction
-  and a verdict that pair in no clause raise (pass `better=`); a NaN made a bar's mean NaN and put an end-
-  of-line label at y = NaN (and log axes stepped wrongly); jitter was unseeded; `end_of_line_labels` now
-  raises on a series with no finite point; the meta grey, the comparator grey and the ordinal ramp failed
-  contrast on white (now 4.95:1, 3.23:1, and 3.23:1 upwards). Visible change: muted colours, `base_colors`
-  you pass included, are darkened to 3:1 on white.
+- **figure-style:** the "lower is better" arrow pointed up. `goodness_arrow` now reads its label only in two
+  forms: "<direction> is/are/= <verdict>", spaced, hyphenated or with underscores ("lower is better",
+  "lower-is-better", "val_loss_lower_is_better", "error (lower = better)"), and "the <direction>(,) the
+  <verdict>" ("the lower, the better"), with direction words higher/more/greater/larger and
+  lower/less/fewer/smaller. A form decides even beside other direction words ("Lower bound (higher is
+  better)" is ↑). Forms that disagree, a form beside a negation ("not higher-is-better"), or a direction
+  word or verdict in any other wording ("Lower bound", "lower loss is better than higher", "shorter is
+  better", "FID ↓", a bare "better") raise and ask for `better=`; any other label points up. Also: a NaN
+  made a bar's mean NaN and put an end-of-line label at y = NaN (and log axes stepped wrongly); jitter was
+  unseeded; `end_of_line_labels` now raises on a series with no finite point; the meta grey, the comparator
+  grey and the ordinal ramp failed contrast on white (now 4.95:1, 3.23:1, and 3.23:1 upwards). Visible
+  change: muted colours, `base_colors` you pass included, are darkened to 3:1 on white.
 - **figure-composer:** panels were saved 1 px short on about a third of widths and then failed their own size
   check; composites carried no dpi, so layout tools read them as 72 dpi.
 - **pdf-explore:** a missing or locked file gave an empty outline instead of an error, and a directory passed
@@ -55,6 +97,11 @@ Bug fixes, each with a regression test that fails on 0.10.5.
   Cached renders are now verified before reuse.
 
 Install impact: none manual. pdf-explore caches re-render once; bib-audit caches re-audit once.
+
+- **Known limitations.** A search can still correct a DOI-less entry into a sibling whose title differs by
+  one word ("Offline…"/"Online…") when the right work is not among the hits; it shows as a correction in
+  `changes.md`. A journal DOI cited under its preprint's different title is named "another paper" and queued
+  with a notice giving the DOI's own title; answering on review settles it.
 
 ## 0.10.5 — 2026-12-16
 
