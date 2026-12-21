@@ -16,3 +16,4 @@ plugins/*/.claude-plugin/types/
 
 # Deferred work kept as patches, outside history: ccsci latex-markdown (TeX <-> Markdown <-> PDF).
 /patches/
+/experiments/
