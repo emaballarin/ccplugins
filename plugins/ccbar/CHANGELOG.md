@@ -3,6 +3,15 @@
 All notable changes to the `ccbar` plugin are documented here.
 This project adheres to [Semantic Versioning](https://semver.org/).
 
+## 0.3.5 — 2026-12-22
+
+- **Samples name the current Opus.** The README's sample band and table, two
+  doc comments and the test fixtures showed Opus 5.5; they now show Opus 5.6.
+  The band prints whatever model the session runs, as before: no hook logic
+  changed.
+
+Existing installs need no action.
+
 ## 0.3.4 — 2026-12-07
 
 Housekeeping — coordinated marketplace version alignment alongside the `setup`

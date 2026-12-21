@@ -1,6 +1,6 @@
 /** The figures the band draws, gathered by background refreshers. */
 export type CcbarSnapshot = {
-    /** The main loop's model, prettified (`Opus 5.5`). */
+    /** The main loop's model, prettified (`Opus 5.6`). */
     model: string | null;
     /** Extended thinking: null when off; on, the effort level when one is known. */
     thinking: { effort: string | null } | null;

@@ -6,7 +6,7 @@ import type { CcbarSnapshot } from "../types";
 const NOW = Date.parse("2026-10-04T00:00:00Z");
 
 const SNAP: CcbarSnapshot = {
-    model: "Opus 5.5",
+    model: "Opus 5.6",
     thinking: { effort: "xhigh" },
     repo: null,
     context: { tokens: 246_000, window: 1_000_000, percent: 25, threshold: 967_000, segments: [] },
@@ -26,7 +26,7 @@ describe("layout", () => {
         expect(rows.length).toBe(1);
         const bar = text(groups(SNAP, 24)[1]!.slice(0, 24));
         expect(text(rows[0]!).replace(bar, "[bar]")).toBe(
-            "Opus 5.5 xhigh  ·  [bar] 246k/1M (25%)  ·  Tok Σ 12.7M  ·  Session 9% (4h 21m) · Weekly 27% (18h 11m)"
+            "Opus 5.6 xhigh  ·  [bar] 246k/1M (25%)  ·  Tok Σ 12.7M  ·  Session 9% (4h 21m) · Weekly 27% (18h 11m)"
         );
     });
 
@@ -52,8 +52,8 @@ describe("layout", () => {
     });
 
     test("effort shows only while thinking is on with a known level", () => {
-        expect(text(groups({ ...SNAP, thinking: null }, 10)[0]!)).toBe("Opus 5.5");
-        expect(text(groups({ ...SNAP, thinking: { effort: null } }, 10)[0]!)).toBe("Opus 5.5");
+        expect(text(groups({ ...SNAP, thinking: null }, 10)[0]!)).toBe("Opus 5.6");
+        expect(text(groups({ ...SNAP, thinking: { effort: null } }, 10)[0]!)).toBe("Opus 5.6");
     });
 
     test("load colours: green below 60, yellow below 85, red from 85", () => {
@@ -141,7 +141,7 @@ describe("rate limits", () => {
 });
 
 describe("wrapping", () => {
-    const hang = width([{ text: "Opus 5.5 xhigh  ·  " }]);
+    const hang = width([{ text: "Opus 5.6 xhigh  ·  " }]);
 
     test("continuation rows start under the first row's second segment", () => {
         const narrow = width(layout(SNAP, 200)[0]!) - 8;

@@ -40,10 +40,10 @@ describe("formatting", () => {
     });
 
     test("model ids become names, dated or not, other spellings pass through", () => {
-        expect(prettyModel("claude-opus-5-5[1m]")).toBe("Opus 5.5");
+        expect(prettyModel("claude-opus-5-6[1m]")).toBe("Opus 5.6");
         expect(prettyModel("claude-haiku-4-5-20251001")).toBe("Haiku 4.5");
         expect(prettyModel("claude-sonnet-4-20250514")).toBe("Sonnet 4");
-        expect(prettyModel("Opus 5.5")).toBe("Opus 5.5");
+        expect(prettyModel("Opus 5.6")).toBe("Opus 5.6");
     });
 });
 

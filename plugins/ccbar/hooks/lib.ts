@@ -32,7 +32,7 @@ export function formatCountdown(ms: number): string {
     return `${m}m`;
 }
 
-/** Turns a model id (`claude-opus-5-5[1m]`) into its name (`Opus 5.5`); other spellings pass through. */
+/** Turns a model id (`claude-opus-5-6[1m]`) into its name (`Opus 5.6`); other spellings pass through. */
 export function prettyModel(raw: string): string {
     const id = /claude-([a-z]+)-(\d{1,2})(?:-(\d{1,2}))?(?!\d)/i.exec(raw);
     if (id?.[1] && id[2]) {

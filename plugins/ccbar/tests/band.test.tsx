@@ -44,7 +44,7 @@ const BREAKDOWN: SessionContextBreakdown = {
     autocompactSource: "model-default",
     percentage: 5,
     gridRows: [],
-    model: "claude-opus-5-5",
+    model: "claude-opus-5-6",
     memoryFiles: [],
     mcpTools: [],
     agents: [],
@@ -111,7 +111,7 @@ test("the band draws model, repo, context, tokens and limits on terminal and des
     engineBottom(on);
     const clock = mock.clock(on, { now: NOW });
     mock.env(on, { HOME });
-    on("session.model", async () => ({ value: "claude-opus-5-5[1m]" }));
+    on("session.model", async () => ({ value: "claude-opus-5-6[1m]" }));
     on("config.list", async () => ({ value: [THINKING(true)] }));
     on("settings.read", async () => ({ value: { effortLevel: "high" } }));
     on("session.id", async () => ({ value: SID }));
@@ -148,7 +148,7 @@ test("the band draws model, repo, context, tokens and limits on terminal and des
     for (const surface of ["terminal", "desktop"] as const) {
         const ui = await $.ui.mount({ plugin: "ccbar", surface, ...BAND });
         for (const text of [
-            "Opus 5.5",
+            "Opus 5.6",
             " high",
             "emaballarin/",
             "ccplugins",
@@ -180,7 +180,7 @@ test("set to metered, Tok Σ adds the cache reads", { options: { tokens: "metere
     const clock = mock.clock(on, { now: NOW });
     mock.env(on, { HOME });
     on("ui.log", async () => ({ value: undefined }));
-    on("session.model", async () => ({ value: "claude-opus-5-5" }));
+    on("session.model", async () => ({ value: "claude-opus-5-6" }));
     on("config.list", async () => ({ value: [THINKING(false)] }));
     on("session.id", async () => ({ value: SID }));
     on("session.root", async () => ({ value: ROOT }));
@@ -210,7 +210,7 @@ test("the band yields to a survey", async ($, on) => {
     engineBottom(on);
     const clock = mock.clock(on, { now: NOW });
     on("ui.log", async () => ({ value: undefined }));
-    on("session.model", async () => ({ value: "claude-opus-5-5" }));
+    on("session.model", async () => ({ value: "claude-opus-5-6" }));
     on("config.list", async () => ({ value: [THINKING(false)] }));
     await $.session.start({ cwd: ROOT, surface: "terminal", isInteractive: true });
     await clock.settle();
@@ -231,14 +231,14 @@ test("thinking off leaves its slot blank, and failing refreshers leave the rest 
     engineBottom(on);
     const clock = mock.clock(on, { now: NOW });
     on("ui.log", async () => ({ value: undefined }));
-    on("session.model", async () => ({ value: "claude-opus-5-5" }));
+    on("session.model", async () => ({ value: "claude-opus-5-6" }));
     on("config.list", async () => ({ value: [THINKING(false)] }));
     // An effort to show, so that thinking being off is the one thing that can hide it.
     on("settings.read", async () => ({ value: { effortLevel: "high" } }));
     await $.session.start({ cwd: ROOT, surface: "terminal", isInteractive: true });
     await clock.settle();
     const ui = await $.ui.mount({ plugin: "ccbar", surface: "terminal", ...BAND });
-    expect(await ui.find({ type: "Text", text: "Opus 5.5" })).toBeDefined();
+    expect(await ui.find({ type: "Text", text: "Opus 5.6" })).toBeDefined();
     expect(await ui.find({ type: "Text", text: /high|xhigh|medium|low|max/ })).toBeUndefined();
     await ui.unmount();
 });
@@ -253,7 +253,7 @@ const repoSession = async (
     engineBottom(on);
     const clock = mock.clock(on, { now: NOW });
     on("ui.log", async () => ({ value: undefined }));
-    on("session.model", async () => ({ value: "claude-opus-5-5" }));
+    on("session.model", async () => ({ value: "claude-opus-5-6" }));
     on("config.list", async () => ({ value: [THINKING(false)] }));
     on("session.repo", async () => ({ value: { root: ROOT, remote, internal: false, name: null } }));
     on("process.run", async (_$, e) => ({ value: git(e.argv.join(" ")) }));
@@ -342,7 +342,7 @@ test("the effort a turn ran at, from its Stop hook, overrides the setting", asyn
     engineBottom(on);
     const clock = mock.clock(on, { now: NOW });
     on("ui.log", async () => ({ value: undefined }));
-    on("session.model", async () => ({ value: "claude-opus-5-5" }));
+    on("session.model", async () => ({ value: "claude-opus-5-6" }));
     on("config.list", async () => ({ value: [THINKING(true)] }));
     on("settings.read", async () => ({ value: { effortLevel: "high" } }));
     on("classic.Stop", async () => ({}));
@@ -360,7 +360,7 @@ test("a turn on a model without effort clears the effort rather than keeping the
     engineBottom(on);
     const clock = mock.clock(on, { now: NOW });
     on("ui.log", async () => ({ value: undefined }));
-    on("session.model", async () => ({ value: "claude-opus-5-5" }));
+    on("session.model", async () => ({ value: "claude-opus-5-6" }));
     on("config.list", async () => ({ value: [THINKING(true)] }));
     on("settings.read", async () => ({ value: { effortLevel: "high" } }));
     on("classic.Stop", async () => ({}));
@@ -371,7 +371,7 @@ test("a turn on a model without effort clears the effort rather than keeping the
     await $.classic.Stop({ stop_hook_active: false });
     await clock.advance(10_000);
     const ui = await $.ui.mount({ plugin: "ccbar", surface: "terminal", ...BAND });
-    expect(await ui.find({ type: "Text", text: "Opus 5.5" }), "model").toBeDefined();
+    expect(await ui.find({ type: "Text", text: "Opus 5.6" }), "model").toBeDefined();
     expect(await ui.find({ type: "Text", text: / (max|high)$/ }), "no stale effort").toBeUndefined();
     await ui.unmount();
 });
@@ -393,7 +393,7 @@ test("subagent transcripts count too, including responses written only as stream
             .join("\n") + "\n";
     const files: Record<string, string> = { [TRANSCRIPT]: JSONL, [AGENT]: agentLines };
     on("ui.log", async () => ({ value: undefined }));
-    on("session.model", async () => ({ value: "claude-opus-5-5" }));
+    on("session.model", async () => ({ value: "claude-opus-5-6" }));
     on("config.list", async () => ({ value: [THINKING(false)] }));
     on("session.id", async () => ({ value: SID }));
     on("session.root", async () => ({ value: ROOT }));
@@ -429,7 +429,7 @@ test("a range cut short by head is no read failure, even where tail reports the 
     const clock = mock.clock(on, { now: NOW });
     mock.env(on, { HOME });
     on("ui.log", async () => ({ value: undefined }));
-    on("session.model", async () => ({ value: "claude-opus-5-5" }));
+    on("session.model", async () => ({ value: "claude-opus-5-6" }));
     on("config.list", async () => ({ value: [THINKING(false)] }));
     on("session.id", async () => ({ value: SID }));
     on("session.root", async () => ({ value: ROOT }));
