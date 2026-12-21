@@ -3,6 +3,20 @@
 All notable changes to the `cg` (compactgate) plugin are documented here.
 This project adheres to [Semantic Versioning](https://semver.org/).
 
+## 0.4.3 — 2026-12-22
+
+- **The README's window example covers every model.** It set `autoCompactWindow`
+  for one model version, under `modelSettings`, and the next version does not
+  inherit that: it starts at Claude Code's own window, and the gate no longer
+  acts where it was tuned to. The example is now the top-level
+  `autoCompactWindow`, which reaches every model and version without one of its
+  own. The gate already read both forms; no hook logic changed. The test
+  fixtures name Opus 5.6.
+
+Existing installs need no action. To stop setting the window again for each new
+model, move it to the top level of `~/.claude/settings.json` and drop the
+per-version ones.
+
 ## 0.4.2 — 2026-12-16
 
 - **No note about the Claude Code version.** At the first tool call on each new

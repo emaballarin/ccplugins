@@ -31,7 +31,7 @@ PY3_OK = (
 )
 SEQ = "/mf:dump\n/compact\n/mf:spinup"
 MARKER = "compact-gate: dump complete"
-OPUS = "claude-opus-5-5"
+OPUS = "claude-opus-5-6"
 SCRUB = (
     "COMPACT_GATE_HOME",
     "COMPACT_GATE_WINDOW",
@@ -1811,7 +1811,7 @@ class Gate(unittest.TestCase):
 
     # --- thresholds and transcript reading ---
     def test_per_model_window_beats_top_level_and_dated_key_matches(self):
-        for key in (OPUS, "claude-opus-5-5-20261001"):
+        for key in (OPUS, f"{OPUS}-20261001"):
             self.write_settings({"autoCompactWindow": 400000, "modelSettings": {key: {"autoCompactWindow": 900000}}})
             self.run_hook("SessionStart", source="clear")
             self.ctx(370_000)  # below the 817K nudge point of a 900K window

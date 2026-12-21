@@ -40,10 +40,10 @@ Left alone:
 The gate follows Claude Code's own compaction point, about 33K tokens below the model's auto-compact window. A hook can hold a compaction but not start one, and holding needs room before the point where Claude Code stops the turn. So the gate works as described only with a window below its forced point plus ~33K. That means below ~973K by default, and below ~195K for a 200K-context model. To dump earlier, lower the window. For example, in `~/.claude/settings.json`:
 
 ```json
-{ "modelSettings": { "claude-opus-5-5": { "autoCompactWindow": 783000 } } }
+{ "autoCompactWindow": 783000 }
 ```
 
-This compacts at ~750K. Claude Code starts its precompute, and the gate asks for the dump, at ~650K, which leaves ~100K tokens for the dump and the summary; without a precompute, the dump is asked for at ~700K. With windows up to ~300K the precompute starts less than 30K tokens before the compaction point, often too late for a dump to fit: then the compaction is a full one, held for its dump as described above.
+This covers every model, new versions included, except a version with a window of its own under `modelSettings`, where `/autocompact` and `/config` save it. A 1M-token model then compacts at ~750K. Claude Code starts its precompute, and the gate asks for the dump, at ~650K, which leaves ~100K tokens for the dump and the summary; without a precompute, the dump is asked for at ~700K. With windows up to ~300K the precompute starts less than 30K tokens before the compaction point, often too late for a dump to fit: then the compaction is a full one, held for its dump as described above.
 
 Sometimes a 1M-token model's window is the full context. That is Claude Code's fallback, unless its own defaults lower it. Then there is no such room: the compaction point (~967K) lies past the forced point. The gate then works on the background precompute alone, which waits for its dump as with any window. If it doesn't get one, the compaction goes ahead at the forced point without a fresh dump.
 
