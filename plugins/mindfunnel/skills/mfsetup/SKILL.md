@@ -1,6 +1,6 @@
 ---
 name: mfsetup
-description: Bootstrap — seed ~/.mindfunnel/ with AGENTS.md, SOUL.md, USER.md, and PROJECT.md.example from the plugin's bundled templates. Use the first time you run the mindfunnel plugin on a new machine, when ~/.mindfunnel/ is missing, or after an mf upgrade that adds links. Idempotent — detects existing files and never overwrites. Also creates a CLAUDE.md symlink pointing at AGENTS.md inside ~/.mindfunnel/, and — for each agent installed — ~/.claude/{CLAUDE,SOUL,USER}.md + ~/.codex/{AGENTS,SOUL,USER}.md symlinks so both agents load the same baseline and personal files.
+description: Bootstrap — seed ~/.mindfunnel/ with AGENTS.md, SOUL.md, USER.md, and PROJECT.md.example from the plugin's bundled templates. Use the first time you run the mindfunnel plugin on a new machine, when ~/.mindfunnel/ is missing, or after an mf upgrade that adds links. Idempotent — detects existing files and never overwrites. Also creates a CLAUDE.md symlink pointing at AGENTS.md inside ~/.mindfunnel/, and — for each agent installed — ~/.claude/{CLAUDE,SOUL,USER}.md, ~/.codex/{AGENTS,SOUL,USER}.md and ~/.pi/agent/AGENTS.md symlinks so all of them load the same baseline and personal files.
 disable-model-invocation: true
 allowed-tools: [Read, Write, Bash]
 ---
@@ -14,8 +14,8 @@ Seed the user's personal `~/.mindfunnel/` directory with the editable scaffoldin
 1. **Never overwrite user content.** Every target is created only if absent; the only things ever replaced are a dangling symlink and Step 3's own `CLAUDE.md` link. The user may have already edited `SOUL.md` or `USER.md` — destroying them is unacceptable.
 2. **Templates live at `${CLAUDE_PLUGIN_ROOT}/templates/`.** That environment variable is set by Claude Code when this skill runs. Do not hard-code a path; always use the variable.
 3. **`CLAUDE.md` inside `~/.mindfunnel/` is a symlink** to `AGENTS.md` in the same directory. This is the standard convention; both names point at the same content.
-4. **`SOUL.md` and `USER.md` are user-global, not project-level.** Neither gets stamped into a project root by `/mf:prime`. This skill symlinks `~/.claude/{SOUL,USER}.md` and `~/.codex/{SOUL,USER}.md` to the corresponding files in `~/.mindfunnel/` so both agents reach the same source of truth.
-5. **Each agent's baseline entry point is a symlink too**: `~/.claude/CLAUDE.md` → `~/.mindfunnel/CLAUDE.md`, and `$CODEX_HOME/AGENTS.md` (default `~/.codex/`) → `~/.mindfunnel/AGENTS.md`. Codex reads that file unless an `AGENTS.override.md` sits beside it, which Step 4 reports. Without these links, no agent loads the baseline.
+4. **`SOUL.md` and `USER.md` are user-global, not project-level.** Neither gets stamped into a project root by `/mf:prime`. This skill symlinks `~/.claude/{SOUL,USER}.md` and `~/.codex/{SOUL,USER}.md` to the corresponding files in `~/.mindfunnel/` so both agents reach the same source of truth; Pi reaches them through its `AGENTS.md`, which names their place.
+5. **Each agent's baseline entry point is a symlink too**: `~/.claude/CLAUDE.md` → `~/.mindfunnel/CLAUDE.md`, and `$CODEX_HOME/AGENTS.md` (default `~/.codex/`) and `$PI_CODING_AGENT_DIR/AGENTS.md` (default `~/.pi/agent/`) → `~/.mindfunnel/AGENTS.md`. Codex reads that file unless an `AGENTS.override.md` sits beside it, which Step 4 reports. Without these links, no agent loads the baseline.
 
 ## Instructions
 
@@ -57,9 +57,9 @@ ln -sfn AGENTS.md "$HOME/.mindfunnel/CLAUDE.md"
 
 `-f` replaces a broken or pre-existing symlink, `-n` prevents following an existing `CLAUDE.md` symlink into its target when forcing. Safe because we're only ever symlinking to `AGENTS.md` in the same directory.
 
-### Step 4: Create the per-agent symlinks into `~/.claude/` and `~/.codex/`
+### Step 4: Create the symlinks in each agent's folder
 
-`SOUL.md`, `USER.md` and the baseline `AGENTS.md` are user-global: Claude Code and Codex should reach the same source of truth at `~/.mindfunnel/`. For each agent dotdir that exists, install the symlinks idempotently. A target is created when absent and re-pointed only when it is a dangling symlink; a real file, or a symlink to somewhere else (a dotfiles setup, say), is the user's and stays as it is. Run the snippet as one block — `mf_link` exists only in the shell that defines it. It prints one status line per target; build the Step 5 report from those lines.
+`SOUL.md`, `USER.md` and the baseline `AGENTS.md` are user-global: every agent should reach the same source of truth at `~/.mindfunnel/`. For each agent dotdir that exists, install the symlinks idempotently. A target is created when absent and re-pointed only when it is a dangling symlink; a real file, or a symlink to somewhere else (a dotfiles setup, say), is the user's and stays as it is. Run the snippet as one block — `mf_link` exists only in the shell that defines it. It prints one status line per target; build the Step 5 report from those lines.
 
 ```bash
 codex_dir=${CODEX_HOME:-$HOME/.codex}
@@ -97,12 +97,13 @@ for agent_dir in "$HOME/.claude" "$codex_dir"; do
 done
 mf_link "$HOME/.claude/CLAUDE.md" "$HOME/.mindfunnel/CLAUDE.md"
 mf_link "$codex_dir/AGENTS.md" "$HOME/.mindfunnel/AGENTS.md"
+mf_link "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/AGENTS.md" "$HOME/.mindfunnel/AGENTS.md"
 if [ -s "$codex_dir/AGENTS.override.md" ]; then
     echo "$codex_dir/AGENTS.override.md: present — Codex reads it instead of AGENTS.md"
 fi
 ```
 
-Skip an agent dir that doesn't exist (e.g. `~/.codex/` on a Claude-only machine). Don't create agent dirs yourself — they're owned by the respective agent installer.
+Skip an agent dir that doesn't exist (e.g. `~/.codex/` on a Claude-only machine; without Pi there is no line for it). Don't create agent dirs yourself — they're owned by the respective agent installer.
 
 ### Step 5: Report
 
@@ -121,6 +122,7 @@ Emit a short summary listing for each target: **created**, **already present** (
 ~/.codex/AGENTS.md   symlinked → ~/.mindfunnel/AGENTS.md
 ~/.codex/SOUL.md     symlinked → ~/.mindfunnel/SOUL.md
 ~/.codex/USER.md     symlinked → ~/.mindfunnel/USER.md
+~/.pi/agent/AGENTS.md symlinked → ~/.mindfunnel/AGENTS.md
 ```
 
 If everything was already present, say so in one line and skip the table:
@@ -206,5 +208,5 @@ Followed by the "edit `SOUL.md` / `USER.md`" hint.
 
 - **Don't hard-code `/home/<user>/repositories/.../templates/`.** Always use `${CLAUDE_PLUGIN_ROOT}`; the cache path changes on every update.
 - **Don't create files inside the plugin cache (`${CLAUDE_PLUGIN_ROOT}`).** That directory is discarded and recreated on plugin update. Only read from it.
-- **Don't touch per-project files.** `/mf:mfsetup` only writes inside `~/.mindfunnel/` and creates the per-agent symlinks in `~/.claude/` / `~/.codex/`. Per-project work is `/mf:prime`'s job.
-- **Don't create `~/.claude/` or `~/.codex/` yourself.** If an agent's dotdir doesn't exist, the user hasn't installed that agent; installing a symlink into a non-existent dir would be premature. Skip and move on.
+- **Don't touch per-project files.** `/mf:mfsetup` only writes inside `~/.mindfunnel/` and creates the per-agent symlinks in `~/.claude/`, `~/.codex/` and `~/.pi/agent/`. Per-project work is `/mf:prime`'s job.
+- **Don't create an agent's folder (`~/.claude/`, `~/.codex/`, `~/.pi/agent/`) yourself.** If an agent's dotdir doesn't exist, the user hasn't installed that agent; installing a symlink into a non-existent dir would be premature. Skip and move on.

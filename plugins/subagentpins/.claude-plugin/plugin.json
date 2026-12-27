@@ -1,0 +1,13 @@
+{
+    "name": "pin",
+    "version": "0.1.0",
+    "description": "pin — which model and effort a type of subagent runs at, whatever the main model is. By default deep-researcher runs on Opus at xhigh; ~/.mindfunnel/subagents.json changes that or adds other types. A model or effort that a call asks for wins. Nested subagents and the agents of a workflow are covered; forks and teammates are left alone. Function hooks only: it changes nothing in the call that Claude makes, so auto mode has nothing to review again. The Pi adapter of this marketplace reads the same file.",
+    "author": {
+        "name": "Emanuele Ballarin",
+        "email": "emanuele@ballarin.cc"
+    },
+    "homepage": "https://github.com/emaballarin/ccplugins/tree/main/plugins/subagentpins",
+    "repository": "https://github.com/emaballarin/ccplugins",
+    "license": "MIT",
+    "keywords": ["pin", "subagent", "model", "effort", "function-hooks", "mod"]
+}

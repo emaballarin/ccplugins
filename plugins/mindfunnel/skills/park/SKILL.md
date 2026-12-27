@@ -1,6 +1,6 @@
 ---
 name: park
-description: Save this project's Claude Code scratchpads into the project before a reboot — triaged (kept or dropped, a reason for every drop) or, with `all`, whole. /mf:unpark brings them back.
+description: Save this project's Claude Code scratchpads into the project before a reboot — triaged (kept or dropped, a reason for every drop) or, with `all`, whole. /mf:unpark brings them back. Claude Code only.
 disable-model-invocation: true
 allowed-tools: [Read, Write, Glob, Grep, Bash]
 ---

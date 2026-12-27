@@ -3,10 +3,10 @@
 ## What this project is
 
 `ccplugins`: a personal Claude Code plugin marketplace, developed in the
-open. Nine plugins: `mf` (mindfunnel), `ccsci` (ccscience), `ar`
+open. Ten plugins: `mf` (mindfunnel), `ccsci` (ccscience), `ar`
 (autoresearch), `tml` (tuneml), `ws` (whetstone), `ccbar` (ccbar), `dm42`
-(dm42dev), `hup` (cchupipe), `cg` (compactgate). `ccbar` and `hup` are the
-function-hook plugins: TypeScript hooks, no skills. `cg` is the command-hook
+(dm42dev), `hup` (cchupipe), `cg` (compactgate), `pin` (subagentpins). `ccbar`,
+`hup` and `pin` are the function-hook plugins: TypeScript hooks, no skills. `cg` is the command-hook
 plugin: one Python script behind `hooks/hooks.json`, no skills, built on
 `mf`'s `/mf:dump` and `/mf:spinup`. `dm42` is the one that compiles
 native code: `/dm42:dmsetup` builds a C++ emulator into the user's cache
@@ -21,13 +21,16 @@ plugins/<descriptive-name>/       # one plugin each
 ├── skills/<skill>/SKILL.md       # auto-discovered — no "skills" key in plugin.json
 ├── agents/ references/ templates/ scripts/
 └── README.md CHANGELOG.md [LICENSE] [NOTICE]
-plugins/ccbar/ plugins/cchupipe/  # function hooks instead of skills:
+plugins/ccbar/ plugins/cchupipe/ plugins/subagentpins/  # function hooks instead of skills:
 ├── hooks/hooks.json + *.ts(x)    #   the hooks module and its helpers
-├── types/index.d.ts              #   its type contract: $.state (ccbar), its tool (hup)
+├── types/index.d.ts              #   its type contract: $.state (ccbar), its tool (hup); pin has none
 └── tests/*.test.ts(x)            #   run by `claude plugin test`, not CI
 plugins/compactgate/              # a command hook instead of skills (cg):
 ├── hooks/hooks.json              #   seven events, one sh command, onFailure "continue"
 └── scripts/compact-gate.py       #   tested by tests/test_compact_gate.py (in CI)
+pi/ package.json                  # adapters for the Pi harness: a private Pi package,
+│                                 #   not a plugin; plugin-specific ones in plugins/<name>/pi/
+└── sandbox/                      #   a second package, which must load last
 tests/                            # Tier-1 static + Tier-2 behavioural validation
 docs/roadmap.md                   # deferred and parked ideas
 ```
@@ -37,8 +40,8 @@ docs/roadmap.md                   # deferred and parked ideas
 - Tests, from the repo root (Python 3.14+ is the declared floor; CI pins
   it): `pip install -r tests/requirements.txt && python -m pytest tests/ -q`.
   What each module checks: `tests/README.md`.
-- `ccbar` and `hup` (TypeScript, run by Claude Code), not in CI and part of
-  every release of either (`hup`: `plugins/cchupipe`):
+- `ccbar`, `hup` and `pin` (TypeScript, run by Claude Code), not in CI and part of
+  every release of any (`hup`: `plugins/cchupipe`, `pin`: `plugins/subagentpins`):
 
     ```
     claude plugin validate plugins/ccbar
@@ -48,6 +51,9 @@ docs/roadmap.md                   # deferred and parked ideas
 
     `tsc` needs the typings Claude Code lays in `.claude-plugin/types/` when it
     loads the folder (`claude --plugin-dir plugins/ccbar`).
+
+- The Pi adapters (TypeScript), not in CI: `pi/check.sh`, on a machine with Pi installed.
+  What each needs, and in which order Pi must load them: `pi/README.md`.
 
 - Format: `~/bin/hyperformat .` (maintainer-local) — the house formatter;
   never hand-roll its steps. Its import reorder and `ruff format` can undo each
@@ -80,7 +86,7 @@ docs/roadmap.md                   # deferred and parked ideas
 
 ## Known pitfalls
 
-- `ccbar` and `hup` stand on the function-hook API, which is early access and
+- `ccbar`, `hup` and `pin` stand on the function-hook API, which is early access and
   moves between Claude Code releases; it also sits behind a rollout switch, so
   an install can load nothing. Re-run their three checks after a Claude Code
   update. The validator's one non-obvious rule: `$` is only ever spelled
@@ -89,6 +95,7 @@ docs/roadmap.md                   # deferred and parked ideas
   declared at the top of the same file (a function declaration or a const
   bound to one) or imported from another of its files, which the validator
   then checks too (Claude Code 2.1.328).
+- `pin`'s `hooks/pins.ts` is also loaded by Pi (`pi/subagent-effort.ts`): keep it free of Claude Code's API.
 - `hup` reads the built-in "You should know" plugin's private `$.store`
   record (`sessions`): re-check it live after a Claude Code update. A shape
   change hup recognises shows as `formatMisses` in its own store and one

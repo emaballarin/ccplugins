@@ -6,9 +6,8 @@
 > specific, and not checked into source control. `AGENTS.md` points here
 > for anything personal to the current maintainer.
 >
-> The installer also creates `~/.claude/USER.md` and `~/.codex/USER.md`
-> as symlinks to `~/.mindfunnel/USER.md` so the same file is reachable
-> from either agent's dotdir.
+> The installer also links it into Claude Code's and Codex's folder. Every
+> agent finds it through `AGENTS.md`, which names its place.
 
 <!-- Optional guard, for a file that may be copied between machines:
   **"This machine" means the host `<hostname>`.** If `hostname` reports
@@ -37,8 +36,9 @@
 
 <!-- Example:
   - Shell is Fish: write commands meant for the maintainer in Fish
-    syntax. Claude Code's Bash tool runs only Bash or Zsh (pin one with
-    `CLAUDE_CODE_SHELL`), so test Fish-only commands with `fish -c '…'`.
+    syntax. The agents' shell tools run Bash (Claude Code: Bash or Zsh,
+    pinned by `CLAUDE_CODE_SHELL`), so test Fish-only commands with
+    `fish -c '…'`.
   - `rm` is aliased to interactive mode, deliberately; use `rm -f` in
     scripts so prompts don't stall the session.
   - A pipeline reports its last stage only: `set -o pipefail` before
@@ -139,30 +139,13 @@
   | ----------- | ------------------------------------ |
   | Claude Code | `~/.claude/CLAUDE.md`                |
   | Codex       | `~/.codex/AGENTS.md`                 |
+  | Pi          | `~/.pi/agent/AGENTS.md`              |
 
   Every entry is a symlink into `~/.mindfunnel/`, so one edit at the real
   file propagates to all of them. Check with `stat -Lc %i` rather than by
   filename if that ever looks doubtful. An agent with no user-global
   instructions file needs a short pointer file instead of a copy — a copy
   goes stale silently.
--->
-
-## Model and effort policy
-
-<!-- Which model runs the main session and which runs subagents, and how
-     to switch. Claude Code always loads `~/.claude/rules/*.md`, so a rule
-     that must hold for one agent type can live there. -->
-
-<!-- Example:
-  - Main model: `"model": "<alias>"` in `~/.claude/settings.json`; for one
-    session, `claude --model <alias>`.
-  - `general-purpose` subagents run on `<model>` (`CLAUDE_CODE_SUBAGENT_MODEL`
-    in settings `env`); agents and skills that declare their own model keep it.
-  - A per-agent rule (say, which model a research subagent gets) lives in
-    `~/.mindfunnel/claude-code/rules/<name>.md`, with
-    `~/.claude/rules/<name>.md` a symlink to it.
-  - Long sessions: dump memory before compaction — or let the `cg` plugin
-    ask for `/mf:dump` before each automatic one.
 -->
 
 ## Long-running local jobs

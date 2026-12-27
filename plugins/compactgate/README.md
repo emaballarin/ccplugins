@@ -12,6 +12,8 @@
 
 cg calls mf's skills, so install both. To pause it without uninstalling: `/plugin disable cg@ccplugins`.
 
+In [Pi](https://pi.dev), [`pi/index.ts`](pi/index.ts) keeps the same rhythm; [`pi/README.md`](../../pi/README.md) says how Pi loads it. The rest of this page is about Claude Code.
+
 ## What it does
 
 In an interactive session:

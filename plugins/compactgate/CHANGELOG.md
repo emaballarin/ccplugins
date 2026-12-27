@@ -3,6 +3,17 @@
 All notable changes to the `cg` (compactgate) plugin are documented here.
 This project adheres to [Semantic Versioning](https://semver.org/).
 
+## 0.5.0 — 2026-12-27
+
+- **An adapter for [Pi](https://pi.dev)** (`pi/`), with the same rhythm: a dump
+  before an automatic compaction, a spinup after it, and work that was
+  interrupted carries on. Pi checks its compaction point before every reply and
+  lets an extension refuse, so the adapter needs no waiting process and shares no
+  code with the hook. Pi loads it through the `package.json` at the root of this
+  repository; Claude Code does not read it.
+
+The hook for Claude Code is unchanged; existing installs need no action.
+
 ## 0.4.3 — 2026-12-22
 
 - **The README's window example covers every model.** It set `autoCompactWindow`

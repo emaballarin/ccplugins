@@ -10,7 +10,7 @@
         {
             "name": "mf",
             "source": "./plugins/mindfunnel",
-            "description": "mindfunnel: project-agnostic Claude Code session management. /mf:dump consolidates session state into auto-memory; /mf:spinup reads it back; /mf:park and /mf:unpark carry the session scratchpads across a reboot; /mf:mfsetup and /mf:prime handle first-time and per-project scaffolding; /mf:author is the reference for writing the documents an agent reads — skills, AGENTS.md, CLAUDE.md.",
+            "description": "mindfunnel: project-agnostic session management for coding agents. /mf:dump consolidates session state into auto-memory; /mf:spinup reads it back; /mf:park and /mf:unpark carry the session scratchpads across a reboot; /mf:mfsetup and /mf:prime handle first-time and per-project scaffolding; /mf:author is the reference for writing the documents an agent reads — skills, AGENTS.md, CLAUDE.md.",
             "category": "productivity",
             "keywords": ["memory", "session", "workflow", "mindfunnel", "auto-memory", "skill-authoring"]
         },
@@ -119,6 +119,13 @@
             "description": "cg: compact-gate, one command hook that gives long sessions mf's rhythm around Claude Code's automatic compaction — it asks Claude to run /mf:dump the moment Claude Code starts precomputing the summary, keeps the precompute waiting until the dump has ended, so that the fast swap loses nothing undumped, and holds a full compaction until a dump comes right before it (forcing it at 940K tokens), keeps the turn going after a dump it asked for mid-task, and has /mf:spinup run after it, or after a /compact a recent dump covers. Installing it is the opt-in. Needs mf; Linux and macOS, python3 3.10+; no skills.",
             "category": "productivity",
             "keywords": ["cg", "compaction", "auto-compact", "memory", "mindfunnel", "command-hooks"]
+        },
+        {
+            "name": "pin",
+            "source": "./plugins/subagentpins",
+            "description": "pin: which model and effort a type of subagent runs at, whatever the main model is. By default deep-researcher runs on Opus at xhigh; ~/.mindfunnel/subagents.json changes that or adds other types. A model or effort that a call asks for wins. Nested subagents and the agents of a workflow are covered; forks and teammates are left alone. Function hooks only: it changes nothing in the call that Claude makes, so auto mode has nothing to review again. The Pi adapter of this marketplace reads the same file.",
+            "category": "productivity",
+            "keywords": ["pin", "subagent", "model", "effort", "function-hooks", "mod"]
         }
     ]
 }

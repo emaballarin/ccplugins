@@ -19,7 +19,7 @@ Get up to speed on a project. Read persistent memory in priority order, summaris
 
 ### Step 1: Open `MEMORY.md` directly
 
-Auto-memory lives in the directory Claude Code names in its system prompt; use that path. Without one, derive it as `/mf:dump` Step 1 does: `~/.claude/projects/<slug>/memory/`, where `<slug>` is the repository root (`$PWD` outside git) with every non-alphanumeric character replaced by `-`. On the happy path, go straight to `Read ~/.claude/projects/<slug>/memory/MEMORY.md`. If that read succeeds, you've simultaneously located the dir and loaded the index — skip the rest of this step.
+Auto-memory lives in the directory that the harness names in its system prompt or at the start of the session; use that path. Without one, derive it as `/mf:dump` Step 1 does: `~/.claude/projects/<slug>/memory/`, where `<slug>` is the repository root (`$PWD` outside git) with every non-alphanumeric character replaced by `-`. On the happy path, go straight to `Read ~/.claude/projects/<slug>/memory/MEMORY.md`. If that read succeeds, you've simultaneously located the dir and loaded the index — skip the rest of this step.
 
 Only fall back to diagnostics if the read fails:
 

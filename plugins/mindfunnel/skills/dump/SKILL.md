@@ -16,19 +16,19 @@ Write the current session's non-derivable state to the project's auto-memory dir
 4. **Convert every "today" / "tomorrow" to an absolute date** before writing. Run `date -I` if uncertain.
 5. **Append atomic assertions to the ledger, don't narrate them.** Claims, decisions, and learnings that carry a trust level and provenance go to `ledger.jsonl` (Step 5b); the narrative stays in Markdown. Never double-log one as the other — cross-reference.
 6. **A dump is a pause, not an ending.** When it interrupted a task, the task carries on after the report (Step 10).
-7. **Project state is memory here.** Claude Code's own memory guidance leaves out status and records of finished work. A dump saves them: where the work stands, results with their numbers, decisions with their reasons, next actions — also when the project's committed log records them in full, in which case memory carries the digest and points to the log. Everything that guidance would save is saved as well. Item 2 still holds, and the file format, the index and updating in place follow Claude Code as given.
+7. **Project state is memory here.** The harness's own memory guidance leaves out status and records of finished work. A dump saves them: where the work stands, results with their numbers, decisions with their reasons, next actions — also when the project's committed log records them in full, in which case memory carries the digest and points to the log. Everything that guidance would save is saved as well. Item 2 still holds, and the file format, the index and updating in place follow the harness as given.
 
 ## Instructions
 
 ### Step 1: Locate the memory directory
 
-Use the auto-memory directory Claude Code names in its system prompt. Without one, derive it: `~/.claude/projects/<slug>/memory/`, where `<slug>` is the repository root — shared by its subdirectories and worktrees; `$PWD` outside git — with every non-alphanumeric character replaced by `-`. An `autoMemoryDirectory` setting or `CLAUDE_CODE_PROJECT_DIR_NAME` overrides the derivation.
+Use the auto-memory directory that the harness names in its system prompt or at the start of the session. Without one, derive it: `~/.claude/projects/<slug>/memory/`, where `<slug>` is the repository root — shared by its subdirectories and worktrees; `$PWD` outside git — with every non-alphanumeric character replaced by `-`. An `autoMemoryDirectory` setting or `CLAUDE_CODE_PROJECT_DIR_NAME` overrides the derivation.
 
 ```bash
 bash -c 'g=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && r=$(dirname "$g") || r=$PWD; echo ~/.claude/projects/$(printf %s "$r" | sed "s/[^A-Za-z0-9]/-/g")/memory'
 ```
 
-The directory is usually already created by Claude Code. If not, create it before writing.
+The directory usually exists already. If not, create it before writing.
 
 ### Step 2: Verify the project is primed
 
@@ -62,7 +62,7 @@ Skip anything derivable from `git log`, the current code, or the primed config f
 
 ### Step 5: Write using the auto-memory type taxonomy
 
-Every memory file carries the YAML frontmatter that Claude Code's own memory instructions specify for the session. Use that shape — at present:
+Every memory file carries the YAML frontmatter that the harness's own memory instructions specify for the session. Use that shape — at present:
 
 ```yaml
 ---
@@ -73,7 +73,7 @@ metadata:
 ---
 ```
 
-Leave in place any other key Claude Code has added to a file. When you update a file that still has a top-level `type:`, move it under `metadata:`. The four types:
+Leave in place any other key the harness has added to a file. When you update a file that still has a top-level `type:`, move it under `metadata:`. The four types:
 
 - **`project`** — ongoing work state, results, decisions, deadlines, pending experiments. High churn.
 - **`feedback`** — behavioural guidance (both corrections _and_ validated choices). Each entry: rule + **Why:** + **How to apply:**. Moderate churn.
@@ -218,11 +218,11 @@ The report is not the end of the turn when the dump interrupted work. If a task 
 
 ### Error: Memory directory path seems wrong
 
-**Symptom:** Files land at an unexpected location, or Claude Code complains about an unknown memory dir.
+**Symptom:** Files land at an unexpected location, or the harness complains about an unknown memory dir.
 
 **Cause:** An `autoMemoryDirectory` setting or `CLAUDE_CODE_PROJECT_DIR_NAME` moved the directory, or Step 1's derivation missed a case (a git submodule, git older than 2.31).
 
-**Solution:** Check with `ls ~/.claude/projects/` — the current project's dir should appear. If absent, Claude Code hasn't indexed this project yet; create the dir manually with `mkdir -p ~/.claude/projects/<slug>/memory` and Claude Code will adopt it.
+**Solution:** Check with `ls ~/.claude/projects/` — the current project's dir should appear. If absent, nothing has been saved for this project yet; create the dir manually with `mkdir -p ~/.claude/projects/<slug>/memory` and the harness will adopt it.
 
 ### Error: Conflicting facts between memory files
 

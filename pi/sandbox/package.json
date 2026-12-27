@@ -1,0 +1,23 @@
+{
+    "name": "ccplugins-pi-sandbox",
+    "version": "0.1.0",
+    "private": true,
+    "description": "Runs Pi's shell commands inside Anthropic's sandbox-runtime. List it after the permission system.",
+    "license": "MIT",
+    "type": "module",
+    "keywords": [
+        "pi-package"
+    ],
+    "pi": {
+        "extensions": [
+            "./index.ts",
+            "./quiet.ts"
+        ],
+        "skills": [],
+        "prompts": [],
+        "themes": []
+    },
+    "peerDependencies": {
+        "@earendil-works/pi-coding-agent": "*"
+    }
+}

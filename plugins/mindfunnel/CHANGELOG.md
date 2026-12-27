@@ -3,6 +3,30 @@
 All notable changes to the `mf` (mindfunnel) plugin are documented here.
 This project adheres to [Semantic Versioning](https://semver.org/).
 
+## 0.11.0 — 2026-12-27
+
+The same project memory in every harness, [Pi](https://pi.dev) included.
+
+- **`/mf:mfsetup` links Pi.** Where `~/.pi/agent/` (or `$PI_CODING_AGENT_DIR`)
+  exists, its `AGENTS.md` becomes a symlink to `~/.mindfunnel/AGENTS.md`, by the
+  same rules as the links for Claude Code and Codex: an existing file is never
+  replaced. The uninstall command in the README removes it, too.
+- **An adapter for Pi** (`pi/`): it gives a session its project's memory folder,
+  file format and index, which Claude Code gives its own sessions, and asks
+  before another project's memory is changed. Pi loads it through the
+  `package.json` at the root of this repository; Claude Code does not read it.
+- **The skills speak of "the harness"** where they meant any harness and named
+  one. `/mf:park` and `/mf:unpark` say that they are for Claude Code only, whose
+  scratchpads they save.
+- **Templates.** `AGENTS.md` describes the memory folder as one per project,
+  whichever harness reads it. `USER.md` gains a row for Pi and loses the section
+  on models and efforts: those stand in each tool's own settings, and prose
+  beside them goes stale.
+
+Existing installs: run `/mf:mfsetup` again if Pi is on the machine. Your own
+`~/.mindfunnel/` files are never overwritten; copy the new wording of the memory
+section in by hand if wanted.
+
 ## 0.10.2 — 2026-12-17
 
 The `AGENTS.md` template is byte-identical to the live baseline again. One

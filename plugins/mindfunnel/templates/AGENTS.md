@@ -422,20 +422,20 @@ _state_ belongs in the agent's memory (§Memory system), never in these.
 
 ## Memory system
 
-Project memory is the harness's own: on Claude Code, the per-project
-directory `~/.claude/projects/<slug>/memory/`, with the file format, the
-index and the update-rather-than-duplicate habit the harness describes.
-Follow those as given. The `mindfunnel` plugin, where available on this
-machine, adds two commands over that same memory — `/mf:dump` to
-consolidate a session into it, `/mf:spinup` to resume from it — and
-widens one thing only: **what is worth saving. Here, project state is.**
-Where the work stands, results with their numbers, decisions with their
-reasons, and what comes next are saved, even where the harness's own
-guidance would skip them as status, as a record of finished work, or
-because the project's committed log also holds them. What the code, the
-git history and the instruction files already say stays out, as that
-guidance has it. Whatever it would save is saved too, so nothing is
-retained less than under either rule alone.
+Project memory is one directory per project,
+`~/.claude/projects/<slug>/memory/`, whichever harness reads it, with
+the file format, the index and the update-rather-than-duplicate habit
+the harness describes. Follow those as given. The `mindfunnel` plugin,
+where available on this machine, adds two commands over that same memory
+— `/mf:dump` to consolidate a session into it, `/mf:spinup` to resume
+from it — and widens one thing only: **what is worth saving. Here,
+project state is.** Where the work stands, results with their numbers,
+decisions with their reasons, and what comes next are saved, even where
+the harness's own guidance would skip them as status, as a record of
+finished work, or because the project's committed log also holds them.
+What the code, the git history and the instruction files already say
+stays out, as that guidance has it. Whatever it would save is saved too,
+so nothing is retained less than under either rule alone.
 
 Each thing is written once per place. In memory, update the file that
 already covers a topic. The committed log (§Written artifacts and logs)

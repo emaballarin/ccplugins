@@ -1,6 +1,6 @@
 ---
 name: unpark
-description: Bring back scratchpads saved by /mf:park after a reboot — into this session's scratchpad, every file verified, then the saved copy deleted (`--keep` retains it).
+description: Bring back scratchpads saved by /mf:park after a reboot — into this session's scratchpad, every file verified, then the saved copy deleted (`--keep` retains it). Claude Code only.
 disable-model-invocation: true
 allowed-tools: [Read, Glob, Bash]
 ---

@@ -25,6 +25,7 @@ Then install individual plugins with `/plugin install <name>@ccplugins`.
 | `dm42`  | **dm42** — write, review and debug HP-42S-family RPN programs, the SwissMicros DM42n first. `/dm42:rpn` is the workflow and the verified reference, with a round-trip check for the lines the text parser drops; `/dm42:dmsetup` builds `dm42sim`, SwissMicros' own Free42 core compiled as for the device and driven headless by action scripts that return JSON.                                                                         | [plugins/dm42dev](plugins/dm42dev/README.md)           |
 | `hup`   | **cchupipe** — the built-in "You should know" heads-ups, piped to Claude mid-turn as fallible notes it checks, with a lookup tool. By default each then leaves your screen and Claude tells you about it, leaving out only its own simply fixed slips or passing mishaps, never your work or choices, a choice of its own that changes what you get, or a decision of yours. Function hooks only.                                          | [plugins/cchupipe](plugins/cchupipe/README.md)         |
 | `cg`    | **compactgate** — compact-gate, one command hook that gives long sessions mf's rhythm around Claude Code's automatic compaction: `/mf:dump` the moment its summary is taken, which waits for the dump, and `/mf:spinup` after it. Installing it is the opt-in; it needs `mf`, and runs on Linux and macOS.                                                                                                                                 | [plugins/compactgate](plugins/compactgate/README.md)   |
+| `pin`   | **subagentpins** — chosen types of subagents run on a model and at an effort of their own, whatever the main model is: by default `deep-researcher` on Opus at `xhigh`. One settings file, `~/.mindfunnel/subagents.json`, for Claude Code and Pi. Function hooks only.                                                                                                                                                                    | [plugins/subagentpins](plugins/subagentpins/README.md) |
 
 ## Install a plugin
 
@@ -38,6 +39,7 @@ Then install individual plugins with `/plugin install <name>@ccplugins`.
 /plugin install dm42@ccplugins
 /plugin install hup@ccplugins
 /plugin install cg@ccplugins
+/plugin install pin@ccplugins
 ```
 
 ## Layout
@@ -48,6 +50,8 @@ ccplugins/
 │   └── marketplace.json
 ├── .github/workflows/validate.yml        # CI: Tier-1 static validation
 ├── tests/                                # pytest Tier-1 suite (+ requirements.txt)
+├── package.json                          # makes the repository a Pi package
+├── pi/                                   # adapters for Pi; plugin-specific ones in plugins/<name>/pi/
 ├── README.md                             # this file
 ├── LICENSE                               # MIT
 └── plugins/
@@ -107,14 +111,23 @@ ccplugins/
     │   ├── hooks/{hooks.json,register.ts,core.ts}
     │   ├── types/index.d.ts
     │   └── tests/core.test.ts
-    └── compactgate/                         # plugin name: cg
+    ├── compactgate/                         # plugin name: cg
+    │   ├── .claude-plugin/plugin.json
+    │   ├── README.md  CHANGELOG.md          # MIT (repository LICENSE)
+    │   ├── hooks/hooks.json                 # command hooks, seven events
+    │   └── scripts/compact-gate.py
+    └── subagentpins/                        # plugin name: pin
         ├── .claude-plugin/plugin.json
-        ├── README.md  CHANGELOG.md          # MIT (repository LICENSE)
-        ├── hooks/hooks.json                 # command hooks, seven events
-        └── scripts/compact-gate.py
+        ├── README.md  CHANGELOG.md  tsconfig.json  # MIT (repository LICENSE)
+        ├── hooks/{hooks.json,register.ts,pins.ts}
+        └── tests/{pins,register}.test.ts
 ```
 
 New plugins go under `plugins/<name>/` and get an entry in `.claude-plugin/marketplace.json`.
+
+## In other harnesses
+
+The skills are plain `SKILL.md` files, so a harness that reads `~/.agents/skills` lists them. Most name their bundled files as `${CLAUDE_PLUGIN_ROOT}/…`, which only Claude Code fills in; elsewhere the agent has to find the folder itself. For [Pi](https://pi.dev), [`pi/`](pi/README.md) holds adapters that fill it in and also bring over the skill names, your edit hooks, project memory, the compaction rhythm of `cg` and a shell sandbox.
 
 ## Validation
 
@@ -141,9 +154,9 @@ local-only check: the shipped `mf` `AGENTS.md` template against the live
 `~/.mindfunnel/AGENTS.md`, skipped where that file is absent. Details:
 [`tests/README.md`](tests/README.md).
 
-`ccbar` and `hup` are TypeScript run by Claude Code itself, so their checks need
-Claude Code and stay outside CI. Run them before a release of either (shown for
-`ccbar`; `hup` is `plugins/cchupipe`):
+`ccbar`, `hup` and `pin` are TypeScript run by Claude Code itself, so their checks need
+Claude Code and stay outside CI. Run them before a release of any of them (shown for
+`ccbar`; `hup` is `plugins/cchupipe`, `pin` is `plugins/subagentpins`):
 
 ```
 claude plugin validate plugins/ccbar
@@ -153,7 +166,7 @@ tsc -p plugins/ccbar
 
 ## License
 
-The marketplace and the `mf`, `ccbar`, `hup` and `cg` plugins are MIT — see [LICENSE](LICENSE). The `ccsci`
+The marketplace and the `mf`, `ccbar`, `hup`, `cg` and `pin` plugins are MIT — see [LICENSE](LICENSE). The `ccsci`
 plugin is **Apache-2.0** with its own [plugins/ccscience/LICENSE](plugins/ccscience/LICENSE). The
 `ar` plugin is **MIT** with its own [LICENSE](plugins/autoresearch/LICENSE) and a
 [NOTICE](plugins/autoresearch/NOTICE) crediting the three MIT upstreams whose

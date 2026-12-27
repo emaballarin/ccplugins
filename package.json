@@ -1,0 +1,36 @@
+{
+    "name": "ccplugins-pi",
+    "version": "0.1.0",
+    "private": true,
+    "description": "Pi adapters for the ccplugins marketplace. The skills themselves are the ones Claude Code loads; nothing is copied.",
+    "license": "MIT",
+    "type": "module",
+    "keywords": [
+        "pi-package"
+    ],
+    "pi": {
+        "extensions": [
+            "./pi/project-trust.ts",
+            "./pi/tool-limits.ts",
+            "./pi/skills.ts",
+            "./pi/claude-hooks.ts",
+            "./pi/read-before-write.ts",
+            "./pi/claude-reviewer.ts",
+            "./pi/shell-guard.ts",
+            "./pi/plan-limits.ts",
+            "./pi/subagent-effort.ts",
+            "./plugins/mindfunnel/pi/index.ts",
+            "./plugins/compactgate/pi/index.ts"
+        ],
+        "skills": [
+            "./plugins/*/skills"
+        ],
+        "prompts": [],
+        "themes": [],
+        "subagents": {
+            "agents": [
+                "./plugins/ccscience/agents"
+            ]
+        }
+    }
+}
