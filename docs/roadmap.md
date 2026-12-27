@@ -30,12 +30,12 @@ Plus a scoped adoption (completion-status protocol) and two parked items.
 
 ## Scope
 
-| Status                | Item                                                                                                                                                                                  |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **DONE** (2026-07-23) | W1 Tier-1 validation + CI · W2 ledger (`mf` 0.4.1) · W3 completion-status (`ar` 0.2.1) · A2+A3 generalized as universal `mindfunnel` AGENTS.md guidance                               |
-| **DEFERRED**          | SKILL.md generation from `.tmpl` — build only if ≥3 skills carry the same block verbatim _and_ it changes more than once                                                              |
-| **PARKED**            | Full AskUserQuestion decision-brief ceremony (compressed form adopted universally; full rides on generation) · Codex second-opinion skill (`codex exec` verified — see note)          |
-| **DROPPED**           | Importing gstack skills (investigate / health / office-hours / retro / cso / …) — no demonstrated need; would inflate surface · `paper-review` line anchoring (2026-10-18 — see note) |
+| Status                | Item                                                                                                                                                                                                                             |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **DONE** (2026-07-23) | W1 Tier-1 validation + CI · W2 ledger (`mf` 0.4.1) · W3 completion-status (`ar` 0.2.1) · A2+A3 generalized as universal `mindfunnel` AGENTS.md guidance                                                                          |
+| **DEFERRED**          | SKILL.md generation from `.tmpl` — build only if ≥3 skills carry the same block verbatim _and_ it changes more than once                                                                                                         |
+| **PARKED**            | Full AskUserQuestion decision-brief ceremony (compressed form adopted universally; full rides on generation) · Codex second-opinion skill (`codex exec` verified — see note) · Four additions to `ccsci` (2026-12-26 — see note) |
+| **DROPPED**           | Importing gstack skills (investigate / health / office-hours / retro / cso / …) — no demonstrated need; would inflate surface · `paper-review` line anchoring (2026-10-18 — see note)                                            |
 
 ---
 
@@ -194,6 +194,20 @@ would be an **explicit juncture** (model decides "this is hard," or a skill step
 "if N hypotheses fail → cold-read"), not a daemon watching the reasoning trace.
 Fallback when the binary is absent: dispatch an independent Claude subagent via the
 Agent tool. ~40 lines if built. Not designed further until requested.
+
+---
+
+## Parked note — four additions to `ccsci` (2026-12-26)
+
+Decided: `ccsci` should gain these, but not now.
+
+1. **Reference checking** — does each cited work exist, is it the work it is said to
+   be, and has it been retracted or corrected?
+2. **Bulk reading** — many texts, each read and judged on its own, with one
+   structured answer per text.
+3. **Safe LaTeX builds** — compiling a document someone else wrote, without letting it
+   run commands or read outside its folder.
+4. **Better figure, literature and PDF skills** — whatever use shows them to lack.
 
 ---
 
