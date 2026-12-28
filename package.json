@@ -1,6 +1,6 @@
 {
     "name": "ccplugins-pi",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "private": true,
     "description": "Pi adapters for the ccplugins marketplace. The skills themselves are the ones Claude Code loads; nothing is copied.",
     "license": "MIT",

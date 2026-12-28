@@ -78,6 +78,8 @@ docs/roadmap.md                   # deferred and parked ideas
   ask at commit approval; never silently omit it.
 - **Bump what was released**: a plugin new in the same commit is not bumped
   again.
+- **The Pi package has a version of its own**, in `package.json`: a release that
+  changes `pi/` moves it, too. It has no changelog; the commit says what changed.
 - **New plugin**: `plugins/` dir, marketplace entry, root README table row,
   layout-tree stanza, install line, license-paragraph mention.
 - **Retiring a plugin**: one patch bump recording the supersession, committed
