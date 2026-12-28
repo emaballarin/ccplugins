@@ -4,6 +4,15 @@
  */
 const KEY = Symbol.for("ccplugins.main-session");
 const holder = globalThis as unknown as Record<symbol, string | undefined>;
+const BEGAN = Symbol.for("ccplugins.session-began");
+const times = globalThis as unknown as Record<symbol, number | undefined>;
+
+/** When the main session began; a subagent's counts from there as well. Without word of it, when Pi started. */
+export const sessionBegan = (): number => times[BEGAN] ?? performance.timeOrigin;
+export function noteSessionBegan(timestamp: string | undefined): void {
+  const at = Date.parse(timestamp ?? "");
+  times[BEGAN] = Number.isNaN(at) ? undefined : at;
+}
 
 /** Whether `id` is the main session; the first caller becomes it. */
 export function claimMainSession(id: string): boolean {

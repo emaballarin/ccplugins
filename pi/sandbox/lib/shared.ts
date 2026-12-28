@@ -32,6 +32,8 @@ export interface Shared {
   enabled: boolean;
   /** From sandbox.json, for shell-guard. */
   settings?: SandboxSettings;
+  /** Whether the sandbox can be used in a folder; elsewhere commands run as without one. */
+  fits?: (cwd: string) => boolean;
   /** Why the settings cannot be read: then every command is refused. */
   broken?: string;
   manager?: Promise<Manager>;

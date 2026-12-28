@@ -94,6 +94,7 @@ export default function (pi: ExtensionAPI) {
   };
   const status = (ctx: ExtensionContext) => ctx.ui.setStatus("sandbox", !shared().enabled ? undefined : unfit(ctx.cwd) ? "no sandbox here" : "sandbox");
 
+  shared().fits = (cwd) => unfit(cwd) === undefined;
   let main = false;
   pi.on("session_start", async (_event, ctx) => {
     config = undefined;

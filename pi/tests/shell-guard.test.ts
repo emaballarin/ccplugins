@@ -3,11 +3,14 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { before, test } from "node:test";
 import type { Ask, gateSetup, Permissions } from "../lib/gate.ts";
 import { commandOf } from "../lib/commands.ts";
 import { shared } from "../sandbox/lib/shared.ts";
 import guard, { answer } from "../shell-guard.ts";
+import { shellParser } from "../lib/shell-tree.ts";
+
+before(() => shellParser(process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi/agent")));
 
 type Handler = (event: object, ctx: object) => Promise<{ block?: boolean } | undefined>;
 
@@ -28,8 +31,8 @@ async function load(rule: (piece: string) => boolean = (p) => /^(?:ls|cat|echo)\
   if (announced) await ready({ sessionId: "s" });
   const call = async (command: string, toolCallId = "c1", toolName = "bash", cwd?: string) => {
     const input = { command, ...(cwd === undefined ? {} : { cwd }) };
-    const result = await handlers.tool_call?.({ toolName, toolCallId, input }, { cwd: "/home/me/work" });
-    return { command: input.command, blocked: result?.block === true };
+    const result = await handlers.tool_call?.({ toolName, toolCallId, input }, { cwd: "/home/me/work", sessionManager: { getSessionId: () => "s" } });
+    return { command: input.command, blocked: result?.block === true, name: (input as { name?: string }).name };
   };
   return { call, links };
 }
@@ -37,7 +40,7 @@ const ask = (toolCallId: string | undefined, ...pieces: string[]): Ask => ({ too
 
 test("a command that the rules allow but that cannot be read in full gets a line that makes the gate ask", async () => {
   const { call } = await load();
-  assert.deepEqual(await call("ls -la"), { command: "ls -la", blocked: false });
+  assert.deepEqual(await call("ls -la"), { command: "ls -la", blocked: false, name: undefined });
   for (const tool of ["bash", "bg_run"]) assert.equal((await call("cat x > $f", "c1", tool)).command, ": 'shell-guard: this command uses variables or substitutions'\ncat x > $f");
   assert.equal((await call("python3 x.py")).command, "python3 x.py", "the gate asks by itself");
   assert.equal((await call("cat x > $f", "c1", "read")).command, "cat x > $f", "not a shell tool");
@@ -89,10 +92,11 @@ test("with the sandbox on, a command that starts a script which deletes files sa
   const folder = mkdtempSync(join(tmpdir(), "guard-"));
   const script = join(folder, "clean.py");
   writeFileSync(script, "shutil.rmtree('out')\n");
-  const said = (name: string, before = "") => `: 'shell-guard: this command ${before}starts a script that deletes files: ${name}:1 shutil.rmtree("out")'\n`;
+  const said = (name: string) => `# shell-guard: this command starts a script that deletes files: ${name}:1 shutil.rmtree("out")\n`;
   try {
     const { call } = await load();
-    assert.equal((await call(`python3 ${script}`, "off")).command, `python3 ${script}`, "without the sandbox nothing changes");
+    assert.match((await call(`python3 ${script}`, "off")).command, /^# shell-guard: this command runs, outside the sandbox, a script that deletes files: [^\n]*:1-1 shutil\.rmtree\("out"\)\npython3 /);
+    assert.equal(commandOf("off")?.deletes, undefined, "that note is for the sandbox alone");
     shared().enabled = true;
     assert.equal((await call(`python3 ${script}`, "del")).command, `${said(script)}python3 ${script}`);
     assert.equal(commandOf("del")?.deletes, `${script}:1 shutil.rmtree('out')`);
@@ -104,17 +108,57 @@ test("with the sandbox on, a command that starts a script which deletes files sa
     const open = await load(() => true).then((g) => g.call(`python3 ${script} $x`));
     assert.equal(open.blocked, true, "no way to make the gate ask");
     const lax = await load((p) => /^(?:python3|true)\b/.test(p));
-    assert.equal((await lax.call(`python3 ${script} $x`)).command, `${said(script, "uses variables or substitutions, and ")}python3 ${script} $x`, "both reasons");
-    const quoted = await load(undefined, { denies: /rmtree/ });
-    assert.match((await quoted.call(`python3 ${script}`)).command, /^: 'shell-guard: this command starts a script that deletes files; its lines are not shown[^\n]*\npython3 /, "a rule that refuses the quoted line does not refuse the command");
+    assert.equal((await lax.call(`python3 ${script} $x`)).command, `: 'shell-guard: this command uses variables or substitutions, and starts a script that deletes files: ${script}:1 shutil.rmtree("out")'\npython3 ${script} $x`, "both reasons, in a form that makes the gate ask");
+    const quoted = await load((p) => /^(?:python3|true)\b/.test(p), { denies: /rmtree/ });
+    assert.match((await quoted.call(`python3 ${script} $x`)).command, /^: 'shell-guard: this command uses variables or substitutions, and starts a script that deletes files; details are not shown[^\n]*\npython3 /, "a rule that refuses the quoted line does not refuse the command");
     for (const loose of [await load((p) => !p.startsWith("python3")), await load(undefined, { denies: /^:/ })])
-      assert.deepEqual(await loose.call(`python3 ${script}`), { command: `python3 ${script}`, blocked: false }, "rules about `:` do not change what is reviewed anyway");
+      assert.equal((await loose.call(`python3 ${script}`)).command, `${said(script)}python3 ${script}`, "rules about `:` do not matter to what is reviewed anyway");
     const partly = await load((p) => /^python3|^true\b|rmtree/.test(p));
-    assert.match((await partly.call(`python3 ${script} $x`)).command, /its lines are not shown/, "a rule that allows the quoted line does not let the command by");
+    assert.match((await partly.call(`python3 ${script} $x`)).command, /details are not shown/, "a rule that allows the quoted line does not let the command by");
     const denied = await load(undefined, { denies: /python3/ });
     assert.equal((await denied.call(`python3 ${script}`)).command, `python3 ${script}`, "a refused command stays as it is");
   } finally {
     shared().enabled = false;
+    rmSync(folder, { recursive: true });
+  }
+});
+
+test("in a folder that the sandbox cannot protect, a command counts as one outside it", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "guard-"));
+  writeFileSync(join(folder, "clean.py"), "shutil.rmtree('out')\n");
+  try {
+    const { call } = await load();
+    shared().enabled = true;
+    shared().fits = () => false;
+    assert.match((await call(`python3 ${folder}/clean.py`)).command, /this command runs, outside the sandbox, a script/);
+  } finally {
+    shared().enabled = false;
+    delete shared().fits;
+    rmSync(folder, { recursive: true });
+  }
+});
+
+test("where a rule refuses root rights, they are refused behind other programs as well", async () => {
+  const { call } = await load(undefined, { denies: /^sudo\b/ });
+  for (const command of ["sudo ls", "env sudo ls", "bash -c 'sudo ls'", "ls | xargs sudo rm"]) assert.equal((await call(command)).blocked, true, command);
+  for (const command of ["echo sudo", "command -v sudo >/dev/null && echo yes", "if command -v sudo; then echo yes; fi", "cat > n.md <<E\nsudo ls\nE", "doas ls"]) assert.equal((await call(command)).blocked, false, command);
+  assert.equal((await (await load()).call("sudo ls")).blocked, false, "without such a rule, the gate decides");
+});
+
+test("what is added to a command that is reviewed anyway is no command itself, is not too long, and a job keeps its name", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "guard-"));
+  writeFileSync(join(folder, "clean.py"), `shutil.rmtree('${"o".repeat(80)}')\n`);
+  try {
+    const { call } = await load();
+    const { command } = await call(`python3 ${folder}/clean.py`);
+    assert.equal(command.split("\n").filter((line) => !line.startsWith("#")).join("\n"), `python3 ${folder}/clean.py`, "an answer for the session covers the command alone");
+    const long = `python3 ${folder}/clean.py ${"x".repeat(7800)}`;
+    const short = (await call(long)).command;
+    assert.match(short, /^# shell-guard: this command runs, outside the sandbox, a script that deletes files; the command is too long to show details\n/);
+    assert.ok(Buffer.byteLength(short) < 8192);
+    assert.match((await call(`${long}${"x".repeat(300)}`)).command, /^# shell-guard: this command runs, outside the sandbox, a script that deletes files: /, "one that is too long for the classifier comes to a person, with everything");
+    assert.equal((await call("python3 clean.py", "job", "bg_run", folder)).name, "python3 clean.py");
+  } finally {
     rmSync(folder, { recursive: true });
   }
 });

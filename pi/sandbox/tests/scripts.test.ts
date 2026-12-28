@@ -205,3 +205,55 @@ test("only scripts of the project and of the temporary folder are looked into", 
     if (!tool.startsWith(tmpdir())) assert.equal(deletions(`bash ${tool}`, cwd), undefined); // this repository may lie there
     assert.ok(deletions(`bash ${tool}`, cwd, join(import.meta.dirname, "../..")));
 });
+
+test("what a program is given beside the code that it reads is data", () => {
+    const E = "<<'E'\nprint(1)\nE";
+    for (const command of [
+        `python3 - clean.py ${E}`,
+        `python3 -u - "$X" clean.py ${E}`,
+        `uv run - clean.py ${E}`,
+        "python3 - clean.py < train.py",
+        "cat train.py | python3 - clean.py",
+        "bash -s wipe.sh <<'E'\nls\nE",
+        "python3 -c 'print(1)' clean.py",
+        "python3 -m json.tool clean.py",
+        'cat clean.py | bash -c "wc -l"',
+        "cat clean.py | python3 count.py",
+        'cat clean.py | python3 "$TOOL"',
+        "cat clean.py | perl -lane 'print'",
+        "cat clean.py | wc -l",
+    ])
+        assert.equal(seen(command), undefined, command);
+    put("wipe", "rm -r old\n");
+    put("tools/clean", "import shutil\nshutil.rmtree('old')\n");
+    for (const command of [
+        "bash wipe -m release",
+        "bash -x wipe -m 5",
+        "python3 tools/clean -m 5",
+        "python3 -m cProfile tools/clean",
+        "python3 clean.py - x",
+        "uv run --with sh -s clean.py",
+        "bash -cs './wipe.sh'",
+        "bash --rcfile -s wipe.sh",
+        "perl -I - clean.py",
+        "node -r - clean.py",
+        "python3 -W - clean.py",
+        "python3 -X - clean.py",
+        'cat "clean.py" | python3',
+        "python3 clean.py -s 3 -",
+        "uv run bash - wipe.sh",
+        "eval 'cat cfg.yaml | python3 clean.py'",
+        "watch 'cat cfg.yaml | bash wipe.sh'",
+        "python3 train.py --class cat cfg.yaml | python3 clean.py",
+        "cat clean.py | env A=1 python3 - x",
+        "cat clean.py | uv run python -u -",
+        "python3 - x < clean.py",
+        "cat clean.py | python3 - x",
+        "cat clean.py | python3",
+        "cat wipe.sh | bash -s x",
+        "bash - wipe.sh",
+        "bash -- wipe.sh",
+        "python3 -m torch.distributed.run --nproc_per_node 1 clean.py",
+    ])
+        assert.ok(seen(command), command);
+});
